@@ -246,7 +246,7 @@ fun OverviewNumber(label: String, value: String) {
 }
 
 @Composable
-fun TaskItem(task: PlannerTask, onToggle: () -> Unit) {
+private fun TaskItem(task: PlannerTask, onToggle: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
