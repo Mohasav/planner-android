@@ -25,27 +25,48 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val Ink = Color(0xFF17233C)
-private val Canvas = Color(0xFFF5F6FA)
-private val Violet = Color(0xFF7161EF)
-private val Mint = Color(0xFF72D6AD)
-private val Grey = Color(0xFF858B9B)
-private val White = Color.White
+private val Ink = Color(0xFFF1F7F6)
+private val Canvas = Color(0xFF101C22)
+private val Violet = Color(0xFF42CDB5)
+private val Mint = Color(0xFF8BE0CE)
+private val Grey = Color(0xFF91A5A8)
+private val White = Color(0xFFF1F7F6)
+private val CardSurface = Color(0xFF1B2B33)
+private val ElevatedSurface = Color(0xFF243943)
+private val OceanBorder = Color(0xFF34515A)
+@Composable
+private fun tasklyFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Ink,
+    unfocusedTextColor = Ink,
+    focusedContainerColor = CardSurface,
+    unfocusedContainerColor = CardSurface,
+    focusedBorderColor = Violet,
+    unfocusedBorderColor = OceanBorder,
+    focusedLabelColor = Mint,
+    unfocusedLabelColor = Grey,
+    cursorColor = Mint
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.rgb(16, 28, 34)
+        window.navigationBarColor = android.graphics.Color.rgb(16, 28, 34)
+        window.decorView.systemUiVisibility = 0
         val db = PlannerDatabase.getDatabase(applicationContext)
         val vm = ViewModelProvider(this, PlannerViewModel.Factory(db)).get(PlannerViewModel::class.java)
 
         setContent {
             MaterialTheme(
-                colorScheme = lightColorScheme(
+                colorScheme = darkColorScheme(
                     primary = Violet,
                     secondary = Mint,
                     background = Canvas,
-                    surface = White,
-                    onPrimary = White,
+                    surface = CardSurface,
+                    surfaceVariant = ElevatedSurface,
+                    onSurfaceVariant = Grey,
+                    outline = OceanBorder,
+                    onPrimary = Canvas,
                     onBackground = Ink,
                     onSurface = Ink
                 )
@@ -64,7 +85,10 @@ private fun PlannerApp(vm: PlannerViewModel, db: PlannerDatabase) {
     Scaffold(
         containerColor = Canvas,
         bottomBar = {
-            NavigationBar(containerColor = White) {
+            NavigationBar(
+                containerColor = CardSurface,
+                contentColor = Ink
+            ) {
                 listOf(
                     "Home" to "⌂",
                     "Tasks" to "✓",
@@ -76,7 +100,14 @@ private fun PlannerApp(vm: PlannerViewModel, db: PlannerDatabase) {
                         selected = page == name && !showProfile,
                         onClick = { page = name; showProfile = false },
                         icon = { Text(symbol, fontSize = 20.sp) },
-                        label = { Text(name, fontSize = 10.sp) }
+                        label = { Text(name, fontSize = 10.sp) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Violet,
+                            selectedTextColor = Mint,
+                            indicatorColor = ElevatedSurface,
+                            unselectedIconColor = Grey,
+                            unselectedTextColor = Grey
+                        )
                     )
                 }
             }
@@ -94,8 +125,9 @@ private fun PlannerApp(vm: PlannerViewModel, db: PlannerDatabase) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("PLANNER", color = Violet, fontSize = 11.sp,
+                    Text("TASKLY", color = Violet, fontSize = 11.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                    Text("Your day. Your way.", color = Grey, fontSize = 10.sp)
                     Text(
                         if (showProfile) "Your profile" else page,
                         color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold
@@ -104,7 +136,7 @@ private fun PlannerApp(vm: PlannerViewModel, db: PlannerDatabase) {
                 val points by vm.points.collectAsState()
                 Surface(
                     shape = RoundedCornerShape(30.dp),
-                    color = Color(0xFFECE9FF),
+                    color = ElevatedSurface,
                     modifier = Modifier.clickable { page = "Rewards"; showProfile = false }
                 ) {
                     Text("✦ $points", color = Violet, fontWeight = FontWeight.Bold,
@@ -117,7 +149,7 @@ private fun PlannerApp(vm: PlannerViewModel, db: PlannerDatabase) {
                     modifier = Modifier
                         .clip(CircleShape)
                         .clickable { showProfile = !showProfile }
-                        .background(Color(0xFFECE9FF))
+                        .background(ElevatedSurface)
                         .padding(12.dp)
                 )
             }
@@ -169,12 +201,12 @@ private fun HomeScreen(vm: PlannerViewModel, onNavigate: (String) -> Unit) {
             }
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Ink),
                     shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardSurface),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(22.dp)) {
-                        Text("YOUR DAILY PROGRESS", color = Color(0xFFBFC8E0),
+                        Text("YOUR DAILY PROGRESS", color = Grey,
                             fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         Spacer(Modifier.height(16.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -188,7 +220,7 @@ private fun HomeScreen(vm: PlannerViewModel, onNavigate: (String) -> Unit) {
                             modifier = Modifier.fillMaxWidth().height(9.dp)
                                 .clip(CircleShape),
                             color = Mint,
-                            trackColor = Color(0xFF3A4660)
+                            trackColor = ElevatedSurface
                         )
                         Spacer(Modifier.height(8.dp))
                         Text("${(percent * 100).toInt()}% of your tasks completed",
@@ -198,7 +230,7 @@ private fun HomeScreen(vm: PlannerViewModel, onNavigate: (String) -> Unit) {
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MiniStat("✦ $points", "Planner points", Modifier.weight(1f))
+                    MiniStat("✦ $points", "Taskly points", Modifier.weight(1f))
                     MiniStat("${goals.count { it.status == "ACTIVE" }}", "Active goals",
                         Modifier.weight(1f))
                     MiniStat("${habits.size}", "Habits", Modifier.weight(1f))
@@ -229,14 +261,14 @@ private fun HomeScreen(vm: PlannerViewModel, onNavigate: (String) -> Unit) {
 private fun BigStat(value: String, label: String) {
     Column {
         Text(value, color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-        Text(label, color = Color(0xFFBFC8E0), fontSize = 11.sp)
+        Text(label, color = Grey, fontSize = 11.sp)
     }
 }
 
 @Composable
 private fun MiniStat(value: String, label: String, modifier: Modifier = Modifier) {
     Card(modifier, shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.cardColors(containerColor = White)) {
+        colors = CardDefaults.cardColors(containerColor = CardSurface)) {
         Column(Modifier.padding(13.dp)) {
             Text(value, color = Violet, fontWeight = FontWeight.Bold, fontSize = 19.sp)
             Text(label, color = Grey, fontSize = 10.sp)
@@ -306,8 +338,8 @@ private fun TasksScreen(vm: PlannerViewModel) {
 
 @Composable
 private fun TaskCard(task: TaskEntity, onToggle: () -> Unit, onDelete: () -> Unit) {
-    Card(shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.cardColors(containerColor = White),
+    Card(shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
         modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -316,7 +348,7 @@ private fun TaskCard(task: TaskEntity, onToggle: () -> Unit, onDelete: () -> Uni
                     .clickable { onToggle() },
                 contentAlignment = Alignment.Center
             ) {
-                if (task.isCompleted) Text("✓", color = Ink, fontWeight = FontWeight.Bold)
+                if (task.isCompleted) Text("✓", color = Canvas, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -348,12 +380,17 @@ private fun TaskDialog(
     var time by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = CardSurface,
+        titleContentColor = Ink,
+        textContentColor = Grey,
         title = { Text("Create task") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 OutlinedTextField(title, { title = it }, label = { Text("Task title") },
+                colors = tasklyFieldColors(),
                     singleLine = true)
                 OutlinedTextField(description, { description = it },
+                colors = tasklyFieldColors(),
                     label = { Text("Description") })
                 Text("Priority", color = Grey, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -363,6 +400,7 @@ private fun TaskDialog(
                     }
                 }
                 OutlinedTextField(time, { time = it }, label = { Text("Time (optional)") },
+                colors = tasklyFieldColors(),
                     singleLine = true)
             }
         },
@@ -395,7 +433,7 @@ private fun GoalsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
                     .collectAsState(initial = emptyList())
                 val done = milestones.count { it.isCompleted }
                 Card(shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = White)) {
+                    colors = CardDefaults.cardColors(containerColor = CardSurface)) {
                     Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -404,7 +442,7 @@ private fun GoalsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
                                 Text(goal.category, color = Violet, fontSize = 10.sp)
                             }
                             Text(if (goal.status == "COMPLETED") "COMPLETED" else "ACTIVE",
-                                color = if (goal.status == "COMPLETED") Color(0xFF299B72) else Violet,
+                                color = if (goal.status == "COMPLETED") Mint else Violet,
                                 fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                         if (goal.description.isNotBlank()) {
@@ -456,9 +494,13 @@ private fun GoalsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
     if (milestoneGoal != null) {
         AlertDialog(
             onDismissRequest = { milestoneGoal = null },
+            containerColor = CardSurface,
+            titleContentColor = Ink,
+            textContentColor = Grey,
             title = { Text("Add milestone") },
             text = {
                 OutlinedTextField(milestoneTitle, { milestoneTitle = it },
+                colors = tasklyFieldColors(),
                     label = { Text("Milestone title") })
             },
             confirmButton = {
@@ -494,14 +536,14 @@ private fun HabitsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
                     .collectAsState(initial = emptyList())
                 val doneToday = logs.any { it.dateEpochDay == today }
                 Card(shape = RoundedCornerShape(17.dp),
-                    colors = CardDefaults.cardColors(containerColor = White)) {
+                    colors = CardDefaults.cardColors(containerColor = CardSurface)) {
                     Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(habit.title, color = Ink, fontWeight = FontWeight.Bold)
                             Text("${logs.size} recorded completions",
                                 color = Grey, fontSize = 11.sp)
                             Text(if (doneToday) "Completed today" else "Not completed today",
-                                color = if (doneToday) Color(0xFF299B72) else Violet,
+                                color = if (doneToday) Mint else Violet,
                                 fontSize = 10.sp)
                         }
                         Button(onClick = { vm.toggleHabit(habit, doneToday) }) {
@@ -535,9 +577,9 @@ private fun RewardsScreen(vm: PlannerViewModel) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(13.dp)) {
             item {
                 Card(shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = Ink)) {
+                    colors = CardDefaults.cardColors(containerColor = CardSurface)) {
                     Column(Modifier.padding(22.dp)) {
-                        Text("YOUR REWARD BALANCE", color = Color(0xFFBFC8E0),
+                        Text("YOUR REWARD BALANCE", color = Grey,
                             fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Text("✦ $points", color = White, fontSize = 38.sp,
                             fontWeight = FontWeight.Bold)
@@ -547,9 +589,9 @@ private fun RewardsScreen(vm: PlannerViewModel) {
                         LinearProgressIndicator(progress = { progress },
                             modifier = Modifier.fillMaxWidth().height(8.dp)
                                 .clip(CircleShape), color = Mint,
-                            trackColor = Color(0xFF3A4660))
+                            trackColor = ElevatedSurface)
                         Text("${(progress * 100).toInt()} / 100 points to next level",
-                            color = Color(0xFFBFC8E0), fontSize = 11.sp)
+                            color = Grey, fontSize = 11.sp)
                     }
                 }
             }
@@ -600,7 +642,7 @@ private fun RewardShopItem(
     title: String, description: String, cost: Int, canAfford: Boolean, onBuy: () -> Unit
 ) {
     Card(shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.cardColors(containerColor = White)) {
+        colors = CardDefaults.cardColors(containerColor = CardSurface)) {
         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, color = Ink, fontWeight = FontWeight.Bold)
@@ -623,9 +665,9 @@ private fun ProfileScreen(vm: PlannerViewModel) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(13.dp)) {
             item {
                 Card(shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = Ink)) {
+                    colors = CardDefaults.cardColors(containerColor = CardSurface)) {
                     Column(Modifier.fillMaxWidth().padding(22.dp)) {
-                        Text("YOUR PLANNER PROFILE", color = Color(0xFFBFC8E0),
+                        Text("YOUR TASKLY PROFILE", color = Grey,
                             fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Text("Progress in motion.", color = White, fontSize = 23.sp,
                             fontWeight = FontWeight.Bold)
@@ -641,7 +683,7 @@ private fun ProfileScreen(vm: PlannerViewModel) {
                 "Goals completed", Modifier.fillMaxWidth()) }
             item { MiniStat("${habits.size}", "Active habits", Modifier.fillMaxWidth()) }
             item {
-                SimpleCard("Planner settings", "Your data is stored locally on this device.", true)
+                SimpleCard("Taskly settings", "Your data is stored locally on this device.", true)
             }
             item {
                 SimpleCard("Privacy", "No account or internet connection is required for core features.", true)
@@ -662,11 +704,23 @@ private fun SimpleInputDialog(
     var second by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = CardSurface,
+        titleContentColor = Ink,
+        textContentColor = Grey,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                OutlinedTextField(first, { first = it }, label = { Text(firstLabel) })
-                OutlinedTextField(second, { second = it }, label = { Text(secondLabel) })
+                OutlinedTextField(
+                    first, { first = it },
+                    label = { Text(firstLabel) },
+                    colors = tasklyFieldColors(),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    second, { second = it },
+                    label = { Text(secondLabel) },
+                    colors = tasklyFieldColors()
+                )
             }
         },
         confirmButton = {
@@ -680,8 +734,8 @@ private fun SimpleInputDialog(
 
 @Composable
 private fun SimpleCard(title: String, subtitle: String, positive: Boolean) {
-    Card(shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = White),
+    Card(shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
         modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(9.dp).clip(CircleShape)
@@ -698,8 +752,8 @@ private fun SimpleCard(title: String, subtitle: String, positive: Boolean) {
 
 @Composable
 private fun EmptyState(title: String, subtitle: String) {
-    Card(shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = White),
+    Card(shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
         modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(23.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
