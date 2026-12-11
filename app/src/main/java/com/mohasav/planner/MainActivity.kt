@@ -1,4 +1,3 @@
-
 package com.mohasav.planner
 
 import android.os.Bundle
@@ -24,6 +23,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModelProvider
+import com.mohasav.planner.data.PlannerDatabase
+import com.mohasav.planner.data.TaskEntity
+import com.mohasav.planner.data.TaskRepository
+import com.mohasav.planner.data.TaskViewModel
+import com.mohasav.planner.data.TaskViewModelFactory
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -33,36 +38,30 @@ private val Background = Color(0xFFF5F6FA)
 private val Purple = Color(0xFF7161EF)
 private val Muted = Color(0xFF858B9B)
 
-private data class PlannerTask(
-    val title: String,
-    val time: String,
-    val isDone: Boolean = false
-)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val database = PlannerDatabase.getDatabase(applicationContext)
+        val repository = TaskRepository(database.taskDao())
+        val taskViewModel = ViewModelProvider(
+            this,
+            TaskViewModelFactory(repository)
+        )[TaskViewModel::class.java]
         setContent {
             MaterialTheme {
-                PlannerDashboard()
+                PlannerDashboard(taskViewModel)
             }
         }
     }
 }
 
 @Composable
-fun PlannerDashboard() {
-    val tasks = remember {
-        mutableStateListOf(
-            PlannerTask("Review today's priorities", "09:00 AM"),
-            PlannerTask("Work on Planner 2.0", "11:00 AM"),
-            PlannerTask("Read for 30 minutes", "02:00 PM"),
-            PlannerTask("Plan tomorrow", "06:00 PM")
-        )
-    }
+fun PlannerDashboard(viewModel: TaskViewModel) {
+    val tasks by viewModel.tasks.collectAsState()
 
-    val completed = tasks.count { it.isDone }
+    val completed = tasks.count { it.isCompleted }
     val pending = tasks.size - completed
 
     val today = LocalDate.now().format(
@@ -200,11 +199,11 @@ fun PlannerDashboard() {
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            tasks.forEachIndexed { index, task ->
+            tasks.forEach { task ->
                 TaskItem(
                     task = task,
                     onToggle = {
-                        tasks[index] = task.copy(isDone = !task.isDone)
+                        viewModel.toggleTask(task)
                     }
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -246,7 +245,7 @@ fun OverviewNumber(label: String, value: String) {
 }
 
 @Composable
-private fun TaskItem(task: PlannerTask, onToggle: () -> Unit) {
+private fun TaskItem(task: TaskEntity, onToggle: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -263,12 +262,12 @@ private fun TaskItem(task: PlannerTask, onToggle: () -> Unit) {
                     .size(24.dp)
                     .clip(CircleShape)
                     .background(
-                        if (task.isDone) Color(0xFF72D6AD)
+                        if (task.isCompleted) Color(0xFF72D6AD)
                         else Background
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                if (task.isDone) {
+                if (task.isCompleted) {
                     Text(
                         text = "✓",
                         color = Navy,
@@ -282,7 +281,7 @@ private fun TaskItem(task: PlannerTask, onToggle: () -> Unit) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = task.title,
-                    color = if (task.isDone) Muted else Navy,
+                    color = if (task.isCompleted) Muted else Navy,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -290,13 +289,13 @@ private fun TaskItem(task: PlannerTask, onToggle: () -> Unit) {
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = task.time,
+                    text = task.scheduledTime ?: "No time set",
                     color = Muted,
                     fontSize = 12.sp
                 )
             }
 
-            if (task.isDone) {
+            if (task.isCompleted) {
                 Text(
                     text = "DONE",
                     color = Color(0xFF299B72),
