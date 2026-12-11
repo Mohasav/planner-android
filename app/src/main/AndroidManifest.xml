@@ -6,8 +6,6 @@
         android:label="Taskly"
         android:icon="@drawable/planner_icon"
         android:roundIcon="@drawable/planner_icon"
-        android:icon="@drawable/planner_icon"
-        android:roundIcon="@drawable/planner_icon"
         android:supportsRtl="true"
         android:theme="@style/Theme.Planner">
 
