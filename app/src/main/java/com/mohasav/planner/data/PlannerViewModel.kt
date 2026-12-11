@@ -1,6 +1,8 @@
 package com.mohasav.planner.data
 
 import androidx.lifecycle.ViewModel
+import android.content.Context
+import com.mohasav.planner.TaskReminderScheduler
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,22 +32,23 @@ class PlannerViewModel(private val db: PlannerDatabase) : ViewModel() {
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
 
-    fun addTask(title: String, description: String, priority: String, time: String) {
+    fun addTask(title: String, description: String, priority: String, time: String, dueDate: Long?, context: Context) {
         if (title.isBlank()) return
         viewModelScope.launch {
-            db.taskDao().insertTask(
+            val taskId = db.taskDao().insertTask(
                 TaskEntity(
                     title = title.trim(),
                     description = description.trim(),
                     priority = priority,
                     scheduledTime = time.trim().ifBlank { null },
-                    dueDate = System.currentTimeMillis()
+                    dueDate = dueDate
                 )
             )
+            if (dueDate != null) TaskReminderScheduler.schedule(context, taskId, title.trim(), dueDate, time)
         }
     }
 
-    fun toggleTask(task: TaskEntity) {
+    fun toggleTask(task: TaskEntity, context: Context) {
         viewModelScope.launch {
             val completing = !task.isCompleted
             db.taskDao().updateTask(
@@ -55,6 +58,7 @@ class PlannerViewModel(private val db: PlannerDatabase) : ViewModel() {
                 )
             )
             if (completing) {
+                TaskReminderScheduler.cancel(context, task.id)
                 db.rewardDao().addTransaction(
                     RewardTransactionEntity(
                         sourceType = "TASK",
@@ -68,8 +72,11 @@ class PlannerViewModel(private val db: PlannerDatabase) : ViewModel() {
         }
     }
 
-    fun deleteTask(task: TaskEntity) {
-        viewModelScope.launch { db.taskDao().deleteTask(task) }
+    fun deleteTask(task: TaskEntity, context: Context) {
+        viewModelScope.launch {
+            TaskReminderScheduler.cancel(context, task.id)
+            db.taskDao().deleteTask(task)
+        }
     }
 
     fun addGoal(title: String, description: String, category: String) {

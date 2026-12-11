@@ -1,6 +1,14 @@
 package com.mohasav.planner
 
 import android.os.Bundle
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.Context
+import android.content.Intent
+import android.app.PendingIntent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -57,6 +65,12 @@ class MainActivity : ComponentActivity() {
         val vm = ViewModelProvider(this, PlannerViewModel.Factory(db)).get(PlannerViewModel::class.java)
 
         setContent {
+            LaunchedEffect(Unit) {
+                if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 901)
+                }
+            }
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = Violet,
@@ -80,89 +94,74 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PlannerApp(vm: PlannerViewModel, db: PlannerDatabase) {
     var page by remember { mutableStateOf("Home") }
-    var showProfile by remember { mutableStateOf(false) }
-
+    var profilePage by remember { mutableStateOf("Main") }
+    val points by vm.points.collectAsState()
+    val navItems = listOf(
+        Triple("Home", Icons.Outlined.Home, "Home"),
+        Triple("Tasks", Icons.Outlined.CheckCircle, "Tasks"),
+        Triple("Goals", Icons.Outlined.Flag, "Goals"),
+        Triple("Habits", Icons.Outlined.Loop, "Habits"),
+        Triple("Rewards", Icons.Outlined.Star, "Rewards")
+    )
     Scaffold(
         containerColor = Canvas,
         bottomBar = {
-            NavigationBar(
-                containerColor = CardSurface,
-                contentColor = Ink
-            ) {
-                listOf(
-                    "Home" to "⌂",
-                    "Tasks" to "✓",
-                    "Goals" to "◎",
-                    "Habits" to "↗",
-                    "Rewards" to "✦"
-                ).forEach { (name, symbol) ->
+            NavigationBar(containerColor = CardSurface, tonalElevation = 0.dp) {
+                navItems.forEach { (name, icon, label) ->
                     NavigationBarItem(
-                        selected = page == name && !showProfile,
-                        onClick = { page = name; showProfile = false },
-                        icon = { Text(symbol, fontSize = 20.sp) },
-                        label = { Text(name, fontSize = 10.sp) },
+                        selected = page == name && profilePage == "Main",
+                        onClick = { page = name; profilePage = "Main" },
+                        icon = { Icon(icon, contentDescription = label) },
+                        label = { Text(label, fontSize = 10.sp) },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Violet,
-                            selectedTextColor = Mint,
+                            selectedIconColor = Violet, selectedTextColor = Mint,
                             indicatorColor = ElevatedSurface,
-                            unselectedIconColor = Grey,
-                            unselectedTextColor = Grey
+                            unselectedIconColor = Grey, unselectedTextColor = Grey
                         )
                     )
                 }
             }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
+        Column(Modifier.fillMaxSize().padding(padding)) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
                     Text("TASKLY", color = Violet, fontSize = 11.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                     Text("Your day. Your way.", color = Grey, fontSize = 10.sp)
-                    Text(
-                        if (showProfile) "Your profile" else page,
-                        color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold
-                    )
+                    Text(if (profilePage == "Main") page else profilePage,
+                        color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                 }
-                val points by vm.points.collectAsState()
-                Surface(
-                    shape = RoundedCornerShape(30.dp),
-                    color = ElevatedSurface,
-                    modifier = Modifier.clickable { page = "Rewards"; showProfile = false }
-                ) {
-                    Text("✦ $points", color = Violet, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                Surface(shape = RoundedCornerShape(30.dp), color = ElevatedSurface,
+                    modifier = Modifier.clickable { page = "Rewards"; profilePage = "Main" }) {
+                    Row(Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Stars, null, tint = Violet, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("$points", color = Violet, fontWeight = FontWeight.Bold)
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    "●",
-                    color = Violet,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { showProfile = !showProfile }
-                        .background(ElevatedSurface)
-                        .padding(12.dp)
-                )
+                IconButton(onClick = { profilePage = "Profile" }) {
+                    Icon(Icons.Outlined.AccountCircle, "Profile", tint = Mint, modifier = Modifier.size(29.dp))
+                }
             }
-
-            if (showProfile) ProfileScreen(vm)
-            else when (page) {
-                "Home" -> HomeScreen(vm, onNavigate = {
-                    page = it
-                })
-                "Tasks" -> TasksScreen(vm)
-                "Goals" -> GoalsScreen(vm, db)
-                "Habits" -> HabitsScreen(vm, db)
-                "Rewards" -> RewardsScreen(vm)
+            when {
+                profilePage == "Settings" -> SettingsScreen(onPrivacy = { profilePage = "Privacy" }, onBack = { profilePage = "Profile" })
+                profilePage == "Privacy" -> PrivacyScreen(onBack = { profilePage = "Settings" })
+                profilePage == "Profile" -> ProfileScreen(vm,
+                    onSettings = { profilePage = "Settings" }, onHistory = { page = "History"; profilePage = "Main" })
+                page == "History" -> HistoryScreen(vm)
+                profilePage == "Main" -> when (page) {
+                    "Home" -> HomeScreen(vm, onNavigate = { page = it })
+                    "Tasks" -> TasksScreen(vm)
+                    "Goals" -> GoalsScreen(vm, db)
+                    "Habits" -> HabitsScreen(vm, db)
+                    "Rewards" -> RewardsScreen(vm)
+                }
             }
         }
     }
@@ -178,80 +177,61 @@ private fun PageContent(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun HomeScreen(vm: PlannerViewModel, onNavigate: (String) -> Unit) {
+    val context = LocalContext.current
     val tasks by vm.tasks.collectAsState()
     val goals by vm.goals.collectAsState()
     val habits by vm.habits.collectAsState()
     val points by vm.points.collectAsState()
     val completed = tasks.count { it.isCompleted }
-    val pending = tasks.size - completed
+    val pendingTasks = tasks.filter { !it.isCompleted }
     val percent = if (tasks.isEmpty()) 0f else completed.toFloat() / tasks.size
-
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() } }
+    val date = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
     PageContent {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
-                Text(
-                    LocalDate.now().format(
-                        DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())
-                    ),
-                    color = Grey, fontSize = 14.sp
-                )
-                Spacer(Modifier.height(4.dp))
-                Text("Make today count.", color = Ink, fontSize = 27.sp,
-                    fontWeight = FontWeight.Bold)
+                Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.getDefault())),
+                    color = Grey, fontSize = 13.sp)
+                Text(date.format(DateTimeFormatter.ofPattern("hh:mm a", Locale.getDefault())),
+                    color = Mint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(5.dp))
+                Text("Make today count.", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text("A little progress adds up.", color = Grey, fontSize = 13.sp)
             }
             item {
-                Card(
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(22.dp)) {
-                        Text("YOUR DAILY PROGRESS", color = Grey,
-                            fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        Spacer(Modifier.height(16.dp))
+                Card(shape = RoundedCornerShape(25.dp), colors = CardDefaults.cardColors(containerColor = CardSurface),
+                    modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            BigStat(" $completed", "Completed")
-                            BigStat(" $pending", "Remaining")
-                            BigStat(" ${tasks.size}", "Total")
+                            Text("DAILY PROGRESS", color = Grey, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Text("${(percent * 100).toInt()}%", color = Mint, fontWeight = FontWeight.Bold)
                         }
-                        Spacer(Modifier.height(18.dp))
-                        LinearProgressIndicator(
-                            progress = { percent },
-                            modifier = Modifier.fillMaxWidth().height(9.dp)
-                                .clip(CircleShape),
-                            color = Mint,
-                            trackColor = ElevatedSurface
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text("${(percent * 100).toInt()}% of your tasks completed",
-                            color = White, fontSize = 12.sp)
+                        Spacer(Modifier.height(17.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            BigStat("$completed", "Completed")
+                            BigStat("${pendingTasks.size}", "Remaining")
+                            BigStat("${tasks.size}", "Total")
+                        }
+                        Spacer(Modifier.height(17.dp))
+                        LinearProgressIndicator(progress = { percent }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+                            color = Mint, trackColor = ElevatedSurface)
                     }
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MiniStat("✦ $points", "Taskly points", Modifier.weight(1f))
-                    MiniStat("${goals.count { it.status == "ACTIVE" }}", "Active goals",
-                        Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    MiniStat("$points", "Points", Modifier.weight(1f))
+                    MiniStat("${goals.count { it.status == "ACTIVE" }}", "Active goals", Modifier.weight(1f))
                     MiniStat("${habits.size}", "Habits", Modifier.weight(1f))
                 }
             }
-            item { SectionHeading("Today's tasks", "View all") { onNavigate("Tasks") } }
-            if (tasks.isEmpty()) {
-                item { EmptyState("No tasks yet", "Add your first task to get moving.") }
-            } else {
-                items(tasks.take(4), key = { it.id }) { task ->
-                    TaskCard(task, { vm.toggleTask(task) }, { vm.deleteTask(task) })
-                }
-            }
+            item { SectionHeading("Up next", "All tasks") { onNavigate("Tasks") } }
+            if (pendingTasks.isEmpty()) item { EmptyState("You're all caught up", "Add a task whenever you're ready.") }
+            else items(pendingTasks.take(4), key = { it.id }) { task -> TaskCard(task, { vm.toggleTask(task, context) }, { vm.deleteTask(task, context) }) }
             item { SectionHeading("Your goals", "Explore") { onNavigate("Goals") } }
-            if (goals.isEmpty()) {
-                item { EmptyState("No goals yet", "Give your progress a direction.") }
-            } else {
-                items(goals.take(3), key = { it.id }) { goal ->
-                    SimpleCard(goal.title, goal.category, goal.status == "COMPLETED")
-                }
-            }
+            if (goals.isEmpty()) item { EmptyState("No goals yet", "Give your progress a direction.") }
+            else items(goals.take(3), key = { it.id }) { goal -> SimpleCard(goal.title, goal.category, goal.status == "COMPLETED") }
             item { Spacer(Modifier.height(8.dp)) }
         }
     }
@@ -289,127 +269,107 @@ private fun SectionHeading(title: String, action: String, onClick: () -> Unit) {
 
 @Composable
 private fun TasksScreen(vm: PlannerViewModel) {
+    val context = LocalContext.current
     val tasks by vm.tasks.collectAsState()
     var showDialog by remember { mutableStateOf(false) }
-    var calendar by remember { mutableStateOf(false) }
+    var showToday by remember { mutableStateOf(false) }
     val today = LocalDate.now()
-    val visibleTasks = if (calendar) tasks.filter {
-        it.dueDate?.let { date ->
-            java.time.Instant.ofEpochMilli(date).atZone(java.time.ZoneId.systemDefault())
-                .toLocalDate() == today
-        } == true
-    } else tasks
-
+    val active = tasks.filter { !it.isCompleted }
+    val visible = if (showToday) active.filter { task -> task.dueDate?.let {
+        java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate() == today
+    } ?: false } else active
     PageContent {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("${tasks.count { !it.isCompleted }} tasks to do",
-                    color = Grey, fontSize = 13.sp)
+                Text("${active.size} active tasks", color = Grey, fontSize = 13.sp)
+                Text("Stay focused on what matters.", color = Grey, fontSize = 11.sp)
             }
-            TextButton(onClick = { calendar = !calendar }) {
-                Text(if (calendar) "All tasks" else "Today", color = Violet)
-            }
-            Button(onClick = { showDialog = true },
-                shape = RoundedCornerShape(13.dp),
-                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 9.dp)) {
-                Text("+ Add")
+            TextButton(onClick = { showToday = !showToday }) { Text(if (showToday) "All tasks" else "Today", color = Mint) }
+            Button(onClick = { showDialog = true }, shape = RoundedCornerShape(14.dp)) {
+                Icon(Icons.Outlined.Add, null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(4.dp)); Text("New")
             }
         }
         Spacer(Modifier.height(10.dp))
-        if (visibleTasks.isEmpty()) {
-            EmptyState(if (calendar) "Nothing scheduled today" else "Your task list is clear",
-                "Tap Add to create your first task.")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(visibleTasks, key = { it.id }) { task ->
-                    TaskCard(task, { vm.toggleTask(task) }, { vm.deleteTask(task) })
-                }
-            }
+        if (visible.isEmpty()) EmptyState(if (showToday) "Nothing due today" else "Your task list is clear", "Create a task and give it a deadline.")
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(visible, key = { it.id }) { task -> TaskCard(task, { vm.toggleTask(task, context) }, { vm.deleteTask(task, context) }) }
         }
     }
-    if (showDialog) TaskDialog(
-        onDismiss = { showDialog = false },
-        onSave = { title, desc, priority, time ->
-            vm.addTask(title, desc, priority, time)
-            showDialog = false
-        }
-    )
+    if (showDialog) TaskDialog(onDismiss = { showDialog = false }) { title, desc, priority, dueDate, time ->
+        vm.addTask(title, desc, priority, time, dueDate, context)
+        showDialog = false
+    }
 }
 
 @Composable
 private fun TaskCard(task: TaskEntity, onToggle: () -> Unit, onDelete: () -> Unit) {
-    Card(shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
+    Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = CardSurface),
         modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier.size(25.dp).clip(CircleShape)
-                    .background(if (task.isCompleted) Mint else Canvas)
-                    .clickable { onToggle() },
-                contentAlignment = Alignment.Center
-            ) {
-                if (task.isCompleted) Text("✓", color = Canvas, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onToggle, modifier = Modifier.size(34.dp).background(if (task.isCompleted) Mint else ElevatedSurface, CircleShape)) {
+                Icon(if (task.isCompleted) Icons.Outlined.Check else Icons.Outlined.RadioButtonUnchecked,
+                    "Mark task done", tint = if (task.isCompleted) Canvas else Mint, modifier = Modifier.size(19.dp))
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
-                Text(task.title, color = if (task.isCompleted) Grey else Ink,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp)
-                if (task.description.isNotBlank()) {
-                    Text(task.description, color = Grey, fontSize = 11.sp)
+                Text(task.title, color = if (task.isCompleted) Grey else Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                if (task.description.isNotBlank()) Text(task.description, color = Grey, fontSize = 11.sp)
+                val dateText = task.dueDate?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy")) } ?: "No date"
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Event, null, tint = Grey, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("$dateText  ${task.scheduledTime ?: ""}  •  ${task.priority.lowercase().replaceFirstChar { it.uppercase() }}",
+                        color = Grey, fontSize = 10.sp)
                 }
-                Text(
-                    "${task.priority}  •  ${task.scheduledTime ?: "No time set"}",
-                    color = Grey, fontSize = 10.sp
-                )
             }
-            Text("×", color = Grey, fontSize = 22.sp,
-                modifier = Modifier.clickable { onDelete() }.padding(5.dp))
+            IconButton(onClick = onDelete) { Icon(Icons.Outlined.DeleteOutline, "Delete task", tint = Grey) }
         }
     }
 }
 
 @Composable
-private fun TaskDialog(
-    onDismiss: () -> Unit,
-    onSave: (String, String, String, String) -> Unit
-) {
+private fun TaskDialog(onDismiss: () -> Unit,
+    onSave: (String, String, String, Long?, String) -> Unit) {
+    val context = LocalContext.current
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("NORMAL") }
+    var dueDate by remember { mutableStateOf<Long?>(System.currentTimeMillis()) }
     var time by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CardSurface,
-        titleContentColor = Ink,
-        textContentColor = Grey,
-        title = { Text("Create task") },
+    val zone = java.time.ZoneId.systemDefault()
+    val dateLabel = dueDate?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy")) } ?: "No deadline"
+    AlertDialog(onDismissRequest = onDismiss, containerColor = CardSurface,
+        titleContentColor = Ink, textContentColor = Grey,
+        title = { Text("Create a task", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                OutlinedTextField(title, { title = it }, label = { Text("Task title") },
-                colors = tasklyFieldColors(),
-                    singleLine = true)
-                OutlinedTextField(description, { description = it },
-                colors = tasklyFieldColors(),
-                    label = { Text("Description") })
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("Task title") }, colors = tasklyFieldColors(), singleLine = true)
+                OutlinedTextField(description, { description = it }, label = { Text("Description (optional)") }, colors = tasklyFieldColors())
                 Text("Priority", color = Grey, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("LOW", "NORMAL", "HIGH").forEach {
-                        FilterChip(selected = priority == it, onClick = { priority = it },
-                            label = { Text(it, fontSize = 10.sp) })
-                    }
+                    listOf("LOW", "NORMAL", "HIGH").forEach { FilterChip(selected = priority == it, onClick = { priority = it }, label = { Text(it, fontSize = 10.sp) }) }
                 }
-                OutlinedTextField(time, { time = it }, label = { Text("Time (optional)") },
-                colors = tasklyFieldColors(),
-                    singleLine = true)
+                OutlinedButton(onClick = {
+                    val initial = dueDate?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: LocalDate.now()
+                    DatePickerDialog(context, { _, y, m, d ->
+                        dueDate = LocalDate.of(y, m + 1, d).atStartOfDay(zone).toInstant().toEpochMilli()
+                    }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.CalendarMonth, null); Spacer(Modifier.width(8.dp)); Text(dateLabel)
+                }
+                OutlinedButton(onClick = {
+                    val parts = time.split(":")
+                    val hour = parts.getOrNull(0)?.toIntOrNull() ?: 9
+                    val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                    TimePickerDialog(context, { _, h, m -> time = "%02d:%02d".format(h, m) }, hour, minute, false).show()
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.Schedule, null); Spacer(Modifier.width(8.dp)); Text(if (time.isBlank()) "Set deadline time" else time)
+                }
+                Text("A reminder will be scheduled before the deadline.", color = Grey, fontSize = 10.sp)
             }
         },
-        confirmButton = {
-            Button(onClick = { onSave(title, description, priority, time) },
-                enabled = title.isNotBlank()) { Text("Save task") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
+        confirmButton = { Button(onClick = { onSave(title, description, priority, dueDate, time) }, enabled = title.isNotBlank()) { Text("Create task") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
 @Composable
@@ -423,7 +383,7 @@ private fun GoalsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("${goals.count { it.status == "ACTIVE" }} active goals",
                 color = Grey, modifier = Modifier.weight(1f))
-            Button(onClick = { showDialog = true }) { Text("+ Goal") }
+            Button(onClick = { showDialog = true }) { Icon(Icons.Outlined.Add, null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(4.dp)); Text("Goal") }
         }
         Spacer(Modifier.height(10.dp))
         if (goals.isEmpty()) EmptyState("Think bigger.", "Create a goal and break it into milestones.")
@@ -464,9 +424,9 @@ private fun GoalsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
                                     { vm.toggleMilestone(milestone) })
                                 Text(milestone.title, Modifier.weight(1f),
                                     color = Ink, fontSize = 12.sp)
-                                Text("×", color = Grey, modifier = Modifier.clickable {
-                                    vm.deleteMilestone(milestone)
-                                }.padding(5.dp))
+                                IconButton(onClick = { vm.deleteMilestone(milestone) }) {
+                                    Icon(Icons.Outlined.Close, "Delete milestone", tint = Grey)
+                                }
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -526,7 +486,7 @@ private fun HabitsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Build consistency, one day at a time.", Modifier.weight(1f),
                 color = Grey, fontSize = 12.sp)
-            Button(onClick = { showDialog = true }) { Text("+ Habit") }
+            Button(onClick = { showDialog = true }) { Icon(Icons.Outlined.Add, null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(4.dp)); Text("Habit") }
         }
         Spacer(Modifier.height(12.dp))
         if (habits.isEmpty()) EmptyState("Build a routine", "Add habits you want to practise daily.")
@@ -549,9 +509,9 @@ private fun HabitsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
                         Button(onClick = { vm.toggleHabit(habit, doneToday) }) {
                             Text(if (doneToday) "Undo" else "Done")
                         }
-                        Text("×", color = Grey, modifier = Modifier.clickable {
-                            vm.archiveHabit(habit)
-                        }.padding(8.dp))
+                        IconButton(onClick = { vm.archiveHabit(habit) }) {
+                            Icon(Icons.Outlined.Archive, "Archive habit", tint = Grey)
+                        }
                     }
                 }
             }
@@ -581,7 +541,7 @@ private fun RewardsScreen(vm: PlannerViewModel) {
                     Column(Modifier.padding(22.dp)) {
                         Text("YOUR REWARD BALANCE", color = Grey,
                             fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text("✦ $points", color = White, fontSize = 38.sp,
+                        Text("$points", color = White, fontSize = 38.sp,
                             fontWeight = FontWeight.Bold)
                         Text("LEVEL $level", color = Mint, fontWeight = FontWeight.Bold,
                             fontSize = 12.sp)
@@ -616,7 +576,7 @@ private fun RewardsScreen(vm: PlannerViewModel) {
                     "Complete tasks and earn points to unlock badges.") }
             } else {
                 items(achievements, key = { it.achievementKey }) {
-                    SimpleCard("🏆 ${it.title}", it.description, true)
+                    SimpleCard(it.title, it.description, true)
                 }
             }
             item { Text("Points history", color = Ink, fontSize = 19.sp,
@@ -647,7 +607,7 @@ private fun RewardShopItem(
             Column(Modifier.weight(1f)) {
                 Text(title, color = Ink, fontWeight = FontWeight.Bold)
                 Text(description, color = Grey, fontSize = 11.sp)
-                Text("✦ $cost points", color = Violet, fontSize = 12.sp)
+                Text("$cost points", color = Violet, fontSize = 12.sp)
             }
             Button(onClick = onBuy, enabled = canAfford) { Text("Redeem") }
         }
@@ -655,38 +615,112 @@ private fun RewardShopItem(
 }
 
 @Composable
-private fun ProfileScreen(vm: PlannerViewModel) {
-    val tasks by vm.tasks.collectAsState()
-    val goals by vm.goals.collectAsState()
-    val habits by vm.habits.collectAsState()
-    val points by vm.points.collectAsState()
-
+private fun ProfileScreen(vm: PlannerViewModel, onSettings: () -> Unit, onHistory: () -> Unit) {
+    val tasks by vm.tasks.collectAsState(); val goals by vm.goals.collectAsState()
+    val habits by vm.habits.collectAsState(); val points by vm.points.collectAsState()
     PageContent {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(13.dp)) {
             item {
-                Card(shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = CardSurface)) {
-                    Column(Modifier.fillMaxWidth().padding(22.dp)) {
-                        Text("YOUR TASKLY PROFILE", color = Grey,
-                            fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text("Progress in motion.", color = White, fontSize = 23.sp,
-                            fontWeight = FontWeight.Bold)
-                        Text("Level ${(points.coerceAtLeast(0) / 100) + 1}",
-                            color = Mint, fontSize = 13.sp)
+                Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = CardSurface)) {
+                    Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(58.dp).background(ElevatedSurface, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.Person, null, tint = Mint, modifier = Modifier.size(32.dp))
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            Text("Your Taskly space", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("Level ${(points.coerceAtLeast(0) / 100) + 1} · Keep building momentum", color = Mint, fontSize = 11.sp)
+                        }
                     }
                 }
             }
-            item { MiniStat("$points", "Total points", Modifier.fillMaxWidth()) }
-            item { MiniStat("${tasks.count { it.isCompleted }} / ${tasks.size}",
-                "Tasks completed", Modifier.fillMaxWidth()) }
-            item { MiniStat("${goals.count { it.status == "COMPLETED" }} / ${goals.size}",
-                "Goals completed", Modifier.fillMaxWidth()) }
-            item { MiniStat("${habits.size}", "Active habits", Modifier.fillMaxWidth()) }
-            item {
-                SimpleCard("Taskly settings", "Your data is stored locally on this device.", true)
+            item { Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                MiniStat("$points", "Points", Modifier.weight(1f))
+                MiniStat("${tasks.count { it.isCompleted }}", "Completed", Modifier.weight(1f))
+                MiniStat("${goals.count { it.status == "COMPLETED" }}", "Goals", Modifier.weight(1f))
+            } }
+            item { ProfileAction(Icons.Outlined.History, "Task history", "Review completed tasks and earned points", onHistory) }
+            item { ProfileAction(Icons.Outlined.Settings, "Settings", "Preferences and app controls", onSettings) }
+        }
+    }
+}
+
+@Composable
+private fun ProfileAction(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = CardSurface), modifier = Modifier.fillMaxWidth().clickable { onClick() }) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Mint, modifier = Modifier.size(24.dp)); Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) { Text(title, color = Ink, fontWeight = FontWeight.SemiBold); Text(subtitle, color = Grey, fontSize = 11.sp) }
+            Icon(Icons.Outlined.ChevronRight, null, tint = Grey)
+        }
+    }
+}
+
+@Composable
+private fun HistoryScreen(vm: PlannerViewModel) {
+    val tasks by vm.tasks.collectAsState()
+    val completed = tasks.filter { it.isCompleted }.sortedByDescending { it.completedAt ?: 0L }
+    PageContent {
+        Text("${completed.size} completed tasks", color = Grey, fontSize = 13.sp)
+        Spacer(Modifier.height(12.dp))
+        if (completed.isEmpty()) EmptyState("Your history starts here", "Completed tasks will be saved here automatically.")
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(completed, key = { it.id }) { task ->
+                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = CardSurface)) {
+                    Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.TaskAlt, null, tint = Mint, modifier = Modifier.size(23.dp)); Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(task.title, color = Ink, fontWeight = FontWeight.SemiBold)
+                            Text("Completed ${task.completedAt?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm")) } ?: ""}", color = Grey, fontSize = 10.sp)
+                        }
+                        Text("+10 pts", color = Mint, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
             }
-            item {
-                SimpleCard("Privacy", "No account or internet connection is required for core features.", true)
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(onPrivacy: () -> Unit, onBack: () -> Unit) {
+    PageContent {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, "Back", tint = Mint) }
+            Text("Personalise how Taskly works.", modifier = Modifier.weight(1f), color = Grey, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+        ProfileAction(Icons.Outlined.PrivacyTip, "Privacy", "How your information is handled", onPrivacy)
+        Spacer(Modifier.height(12.dp))
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = CardSurface)) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.NotificationsActive, null, tint = Mint, modifier = Modifier.size(23.dp))
+                Spacer(Modifier.width(13.dp))
+                Column { Text("Deadline reminders", color = Ink, fontWeight = FontWeight.SemiBold)
+                    Text("Taskly schedules a notification 15 minutes before each task deadline. You can control notification access in Android settings.", color = Grey, fontSize = 11.sp) }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Taskly · Your day. Your way. · Version 2.0.0", color = Grey, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun PrivacyScreen(onBack: () -> Unit) {
+    PageContent {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, "Back", tint = Mint) }
+            Text("Privacy", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        }
+        Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = CardSurface)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Your data stays on this device", color = Ink, fontWeight = FontWeight.Bold)
+                Text("Taskly stores your tasks, goals, habits and reward history in its local app database. Core planner features do not require an account.", color = Grey, fontSize = 13.sp)
+                Divider(color = OceanBorder)
+                Text("Notifications", color = Ink, fontWeight = FontWeight.Bold)
+                Text("Task reminders use Android notifications. You can manage notification permission in your device settings.", color = Grey, fontSize = 13.sp)
+                Divider(color = OceanBorder)
+                Text("Your control", color = Ink, fontWeight = FontWeight.Bold)
+                Text("You can delete individual tasks, goals and habits from within the app. Uninstalling Taskly removes its locally stored app data.", color = Grey, fontSize = 13.sp)
             }
         }
     }
@@ -757,7 +791,7 @@ private fun EmptyState(title: String, subtitle: String) {
         modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(23.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("✦", color = Violet, fontSize = 27.sp)
+            Icon(Icons.Outlined.AutoAwesome, null, tint = Violet, modifier = Modifier.size(27.dp))
             Spacer(Modifier.height(7.dp))
             Text(title, color = Ink, fontWeight = FontWeight.Bold)
             Text(subtitle, color = Grey, fontSize = 12.sp)
