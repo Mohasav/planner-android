@@ -36,8 +36,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val db = PlannerDatabase.getDatabase(applicationContext)
-        val vm = ViewModelProvider(this, PlannerViewModel.Factory(db))
-            [PlannerViewModel::class.java]
+        val vm = ViewModelProvider(this, PlannerViewModel.Factory(db)).get(PlannerViewModel::class.java)
 
         setContent {
             MaterialTheme(
