@@ -12,3 +12,9 @@ backend/requirements.local-backup.txt
 
 # Gradle local cache
 .gradle/
+
+/app/build/
+.kotlin/
+*.py[cod]*.db
+*.sqlite
+*.sqlite3

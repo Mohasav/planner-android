@@ -12,3 +12,5 @@ services:
         sync: false
       - key: TASKLY_SESSION_DAYS
         value: "30"
+      - key: TASKLY_PUBLIC_URL
+        value: https://taskly-api-a89c.onrender.com

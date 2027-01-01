@@ -62,7 +62,11 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = android.graphics.Color.rgb(16, 28, 34)
         window.decorView.systemUiVisibility = 0
         val db = PlannerDatabase.getDatabase(applicationContext)
-        val vm = ViewModelProvider(this, PlannerViewModel.Factory(db)).get(PlannerViewModel::class.java)
+        val vm = ViewModelProvider(this, PlannerViewModel.Factory(db, applicationContext)).get(PlannerViewModel::class.java)
+        if (SecureTokenStore.read(applicationContext) != null) {
+            TasklySyncScheduler.schedulePeriodic(applicationContext)
+            TasklySyncScheduler.enqueueNow(applicationContext)
+        }
 
         setContent {
             LaunchedEffect(Unit) {
@@ -191,13 +195,26 @@ private fun HomeScreen(vm: PlannerViewModel, onNavigate: (String) -> Unit) {
     PageContent {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
+                val greeting = when (date.hour) {
+                    in 5..11 -> "Good morning."
+                    in 12..16 -> "Good afternoon."
+                    else -> "Good evening."
+                }
                 Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.getDefault())),
-                    color = Grey, fontSize = 13.sp)
-                Text(date.format(DateTimeFormatter.ofPattern("hh:mm a", Locale.getDefault())),
-                    color = Mint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    color = Grey, fontSize = 12.sp)
                 Spacer(Modifier.height(5.dp))
-                Text("Make today count.", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Text("A little progress adds up.", color = Grey, fontSize = 13.sp)
+                Text(greeting, color = Ink, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+                Text("Make a little progress on what matters.", color = Grey, fontSize = 13.sp)
+            }
+            item {
+                FocusCard(
+                    task = pendingTasks.minWithOrNull(
+                        compareBy<TaskEntity> { it.dueDate ?: Long.MAX_VALUE }
+                            .thenBy { when (it.priority) { "HIGH" -> 0; "NORMAL" -> 1; else -> 2 } }
+                    ),
+                    onComplete = { task -> vm.toggleTask(task, context) },
+                    onAddTask = { onNavigate("Tasks") }
+                )
             }
             item {
                 Card(shape = RoundedCornerShape(25.dp), colors = CardDefaults.cardColors(containerColor = CardSurface),
@@ -226,6 +243,13 @@ private fun HomeScreen(vm: PlannerViewModel, onNavigate: (String) -> Unit) {
                     MiniStat("${habits.size}", "Habits", Modifier.weight(1f))
                 }
             }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    QuickActionTile(Icons.Outlined.AddTask, "Add task", Modifier.weight(1f)) { onNavigate("Tasks") }
+                    QuickActionTile(Icons.Outlined.Flag, "New goal", Modifier.weight(1f)) { onNavigate("Goals") }
+                    QuickActionTile(Icons.Outlined.Loop, "Habits", Modifier.weight(1f)) { onNavigate("Habits") }
+                }
+            }
             item { SectionHeading("Up next", "All tasks") { onNavigate("Tasks") } }
             if (pendingTasks.isEmpty()) item { EmptyState("You're all caught up", "Add a task whenever you're ready.") }
             else items(pendingTasks.take(4), key = { it.id }) { task -> TaskCard(task, { vm.toggleTask(task, context) }, { vm.deleteTask(task, context) }) }
@@ -233,6 +257,82 @@ private fun HomeScreen(vm: PlannerViewModel, onNavigate: (String) -> Unit) {
             if (goals.isEmpty()) item { EmptyState("No goals yet", "Give your progress a direction.") }
             else items(goals.take(3), key = { it.id }) { goal -> SimpleCard(goal.title, goal.category, goal.status == "COMPLETED") }
             item { Spacer(Modifier.height(8.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun FocusCard(
+    task: TaskEntity?,
+    onComplete: (TaskEntity) -> Unit,
+    onAddTask: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(32.dp).background(ElevatedSurface, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Bolt, null, tint = Mint, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(9.dp))
+                Text("YOUR NEXT MOVE", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                Spacer(Modifier.weight(1f))
+                if (task != null) {
+                    Text(task.priority, color = if (task.priority == "HIGH") Color(0xFFFFB38A) else Grey, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Text(task?.title ?: "Choose one meaningful task", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text(
+                task?.description?.takeIf { it.isNotBlank() }
+                    ?: if (task == null) "Your list is clear. Add a task to give today some direction." else "Keep your attention on one thing at a time.",
+                color = Grey, fontSize = 12.sp
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (task != null) {
+                    Text(
+                        task.dueDate?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEE · d MMM")) } ?: "No deadline",
+                        color = Grey, fontSize = 10.sp, modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = { onComplete(task) }, shape = RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Outlined.Check, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Complete")
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                    Button(onClick = onAddTask, shape = RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Outlined.Add, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Add a task")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = modifier.clickable { onClick() },
+        shape = RoundedCornerShape(15.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 13.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(icon, null, tint = Mint, modifier = Modifier.size(19.dp))
+            Text(label, color = Ink, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -720,23 +820,34 @@ private fun HistoryScreen(vm: PlannerViewModel) {
 @Composable
 private fun SettingsScreen(onPrivacy: () -> Unit, onBack: () -> Unit) {
     PageContent {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, "Back", tint = Mint) }
-            Text("Personalise how Taskly works.", modifier = Modifier.weight(1f), color = Grey, fontSize = 13.sp)
-        }
-        Spacer(Modifier.height(14.dp))
-        ProfileAction(Icons.Outlined.PrivacyTip, "Privacy", "How your information is handled", onPrivacy)
-        Spacer(Modifier.height(12.dp))
-        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = CardSurface)) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.NotificationsActive, null, tint = Mint, modifier = Modifier.size(23.dp))
-                Spacer(Modifier.width(13.dp))
-                Column { Text("Deadline reminders", color = Ink, fontWeight = FontWeight.SemiBold)
-                    Text("Taskly schedules a notification 15 minutes before each task deadline. You can control notification access in Android settings.", color = Grey, fontSize = 11.sp) }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, "Back", tint = Mint) }
+                    Column(Modifier.weight(1f)) {
+                        Text("Settings", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text("Personalise how Taskly works.", color = Grey, fontSize = 12.sp)
+                    }
+                }
             }
+            item { TasklyAccountSection() }
+            item {
+                ProfileAction(Icons.Outlined.PrivacyTip, "Privacy", "How your information is handled", onPrivacy)
+            }
+            item {
+                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = CardSurface)) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.NotificationsActive, null, tint = Mint, modifier = Modifier.size(23.dp))
+                        Spacer(Modifier.width(13.dp))
+                        Column {
+                            Text("Deadline reminders", color = Ink, fontWeight = FontWeight.SemiBold)
+                            Text("Taskly schedules a notification 15 minutes before each task deadline. You can control notification access in Android settings.", color = Grey, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+            item { Text("Taskly · Your day. Your way. · Version 2.1.0", color = Grey, fontSize = 11.sp) }
         }
-        Spacer(Modifier.height(12.dp))
-        Text("Taskly · Your day. Your way. · Version 2.0.0", color = Grey, fontSize = 11.sp)
     }
 }
 
@@ -749,8 +860,11 @@ private fun PrivacyScreen(onBack: () -> Unit) {
         }
         Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = CardSurface)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Your data stays on this device", color = Ink, fontWeight = FontWeight.Bold)
-                Text("Taskly stores your tasks, goals, habits and reward history in its local app database. Core planner features do not require an account.", color = Grey, fontSize = 13.sp)
+                Text("Offline-first by default", color = Ink, fontWeight = FontWeight.Bold)
+                Text("Tasks, goals, habits and rewards are stored in the local app database. Core planner features continue working without an account or internet connection.", color = Grey, fontSize = 13.sp)
+                Divider(color = OceanBorder)
+                Text("Optional cloud sync", color = Ink, fontWeight = FontWeight.Bold)
+                Text("When you sign in, tasks and goals can sync to your Taskly account over HTTPS. You can sign out at any time; local data remains on this device. Habit logs and reward history remain local in this release.", color = Grey, fontSize = 13.sp)
                 Divider(color = OceanBorder)
                 Text("Notifications", color = Ink, fontWeight = FontWeight.Bold)
                 Text("Task reminders use Android notifications. You can manage notification permission in your device settings.", color = Grey, fontSize = 13.sp)

@@ -116,13 +116,13 @@ def initialize():
         id TEXT PRIMARY KEY,
         email TEXT NOT NULL UNIQUE COLLATE NOCASE,
         password_hash TEXT NOT NULL,
-        created_at INTEGER NOT NULL
+        created_at BIGINT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS user_sessions (
         token_hash TEXT PRIMARY KEY,
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        expires_at INTEGER NOT NULL
+        expires_at BIGINT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS tasks (
@@ -131,14 +131,15 @@ def initialize():
         client_id TEXT NOT NULL,
         title TEXT NOT NULL,
         description TEXT NOT NULL DEFAULT '',
-        due_date INTEGER,
+        due_date BIGINT,
         scheduled_time TEXT,
         priority TEXT NOT NULL DEFAULT 'NORMAL',
         is_completed INTEGER NOT NULL DEFAULT 0,
         goal_id TEXT,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        deleted_at INTEGER,
+        created_at BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        deleted_at BIGINT,
+        completed_at BIGINT,
         version INTEGER NOT NULL DEFAULT 1,
         UNIQUE(user_id, client_id)
     );
@@ -150,19 +151,65 @@ def initialize():
         title TEXT NOT NULL,
         description TEXT NOT NULL DEFAULT '',
         category TEXT NOT NULL DEFAULT 'PERSONAL',
-        target_date INTEGER,
+        target_date BIGINT,
         status TEXT NOT NULL DEFAULT 'ACTIVE',
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        deleted_at INTEGER,
+        created_at BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        deleted_at BIGINT,
+        completed_at BIGINT,
         version INTEGER NOT NULL DEFAULT 1,
         UNIQUE(user_id, client_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS integration_keys (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        token_prefix TEXT NOT NULL,
+        scopes TEXT NOT NULL,
+        created_at BIGINT NOT NULL,
+        last_used_at BIGINT,
+        revoked_at BIGINT
     );
 
     CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id);
     CREATE INDEX IF NOT EXISTS idx_goals_user ON goals(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id);
+    CREATE TABLE IF NOT EXISTS integration_audit (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        key_id TEXT REFERENCES integration_keys(id) ON DELETE SET NULL,
+        action TEXT NOT NULL,
+        resource_type TEXT NOT NULL,
+        resource_client_id TEXT,
+        occurred_at BIGINT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_integration_keys_user ON integration_keys(user_id);
+    CREATE INDEX IF NOT EXISTS idx_integration_audit_user ON integration_audit(user_id, occurred_at);
     """)
+    # Safe upgrades for databases created before completion timestamps were added.
+    if DATABASE_URL:
+        # Existing Postgres installations may have used 32-bit INTEGER for
+        # Unix-millisecond timestamps. Widen every timestamp/date column safely.
+        db.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_at BIGINT")
+        db.execute("ALTER TABLE goals ADD COLUMN IF NOT EXISTS completed_at BIGINT")
+        db.execute("ALTER TABLE users ALTER COLUMN created_at TYPE BIGINT")
+        db.execute("ALTER TABLE user_sessions ALTER COLUMN expires_at TYPE BIGINT")
+        for table, columns in {
+            "tasks": ("due_date", "created_at", "updated_at", "deleted_at", "completed_at"),
+            "goals": ("target_date", "created_at", "updated_at", "deleted_at", "completed_at"),
+            "integration_keys": ("created_at", "last_used_at", "revoked_at"),
+            "integration_audit": ("occurred_at",),
+        }.items():
+            for column in columns:
+                db.execute(f"ALTER TABLE {table} ALTER COLUMN {column} TYPE BIGINT")
+    else:
+        for table in ("tasks", "goals"):
+            columns = db.execute(f"PRAGMA table_info({table})").fetchall()
+            if columns and "completed_at" not in {row["name"] for row in columns}:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN completed_at BIGINT")
     db.commit()
     db.close()
 
@@ -317,7 +364,10 @@ def validate_record(data, fields, is_task=False):
 
     for key in (["due_date", "goal_id"] if is_task else ["target_date"]):
         value = data.get(key)
-        if value is not None and not isinstance(value, (str, int)):
+        if key == "goal_id":
+            if value is not None and not isinstance(value, (str, int)):
+                return None
+        elif value is not None and (not isinstance(value, int) or isinstance(value, bool)):
             return None
         result[key] = value
 
@@ -327,9 +377,13 @@ def validate_record(data, fields, is_task=False):
             return None
         result["is_completed"] = int(completed)
         result["priority"] = result["priority"] or "NORMAL"
+        if result["priority"] not in ("LOW", "NORMAL", "HIGH"):
+            return None
     else:
         result["category"] = result["category"] or "PERSONAL"
         result["status"] = result["status"] or "ACTIVE"
+        if result["status"] not in ("ACTIVE", "COMPLETED", "PAUSED"):
+            return None
 
     client_id = valid_text(data, "client_id", 100, True)
     if not client_id:
@@ -693,6 +747,338 @@ def sync_snapshot():
         "tasks": [task_dict(x) for x in tasks],
         "goals": [goal_dict(x) for x in goals]
     })
+
+
+@app.post("/v1/sync/push")
+@require_auth
+def sync_push():
+    data = body()
+    if not data:
+        return error("JSON body required", 400)
+    incoming_tasks = data.get("tasks", [])
+    incoming_goals = data.get("goals", [])
+    if not isinstance(incoming_tasks, list) or not isinstance(incoming_goals, list):
+        return error("tasks and goals must be arrays", 422)
+    if len(incoming_tasks) > 100 or len(incoming_goals) > 100:
+        return error("A sync batch may contain at most 100 tasks and 100 goals", 422)
+
+    db = connect()
+    accepted_tasks, accepted_goals = [], []
+    conflicts = {"tasks": [], "goals": []}
+    timestamp = epoch()
+
+    for item in incoming_tasks:
+        values = validate_record(item, TASK_FIELDS, True)
+        if not values:
+            db.close()
+            return error("Invalid task in sync batch", 422)
+        created_at = item.get("created_at") if isinstance(item.get("created_at"), int) else timestamp
+        updated_at = item.get("updated_at") if isinstance(item.get("updated_at"), int) else timestamp
+        deleted_at = item.get("deleted_at") if isinstance(item.get("deleted_at"), int) else None
+        completed_at = item.get("completed_at") if isinstance(item.get("completed_at"), int) else None
+        existing = db.execute("SELECT * FROM tasks WHERE user_id=? AND client_id=?", (g.user["id"], values["client_id"])).fetchone()
+        if existing and int(existing["updated_at"] or 0) > updated_at:
+            conflicts["tasks"].append(values["client_id"])
+            continue
+        if existing:
+            db.execute("""UPDATE tasks SET title=?,description=?,due_date=?,scheduled_time=?,priority=?,is_completed=?,goal_id=?,created_at=?,updated_at=?,deleted_at=?,completed_at=?,version=version+1 WHERE id=? AND user_id=?""", (
+                values["title"], values["description"], values["due_date"], values["scheduled_time"], values["priority"], values["is_completed"], values["goal_id"], created_at, updated_at, deleted_at, completed_at, existing["id"], g.user["id"]))
+        else:
+            db.execute("""INSERT INTO tasks(id,user_id,client_id,title,description,due_date,scheduled_time,priority,is_completed,goal_id,created_at,updated_at,deleted_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+                str(uuid4()), g.user["id"], values["client_id"], values["title"], values["description"], values["due_date"], values["scheduled_time"], values["priority"], values["is_completed"], values["goal_id"], created_at, updated_at, deleted_at, completed_at))
+        accepted_tasks.append(values["client_id"])
+
+    for item in incoming_goals:
+        values = validate_record(item, GOAL_FIELDS)
+        if not values:
+            db.close()
+            return error("Invalid goal in sync batch", 422)
+        created_at = item.get("created_at") if isinstance(item.get("created_at"), int) else timestamp
+        updated_at = item.get("updated_at") if isinstance(item.get("updated_at"), int) else timestamp
+        deleted_at = item.get("deleted_at") if isinstance(item.get("deleted_at"), int) else None
+        completed_at = item.get("completed_at") if isinstance(item.get("completed_at"), int) else None
+        existing = db.execute("SELECT * FROM goals WHERE user_id=? AND client_id=?", (g.user["id"], values["client_id"])).fetchone()
+        if existing and int(existing["updated_at"] or 0) > updated_at:
+            conflicts["goals"].append(values["client_id"])
+            continue
+        if existing:
+            db.execute("""UPDATE goals SET title=?,description=?,category=?,target_date=?,status=?,created_at=?,updated_at=?,deleted_at=?,completed_at=?,version=version+1 WHERE id=? AND user_id=?""", (
+                values["title"], values["description"], values["category"], values["target_date"], values["status"], created_at, updated_at, deleted_at, completed_at, existing["id"], g.user["id"]))
+        else:
+            db.execute("""INSERT INTO goals(id,user_id,client_id,title,description,category,target_date,status,created_at,updated_at,deleted_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (
+                str(uuid4()), g.user["id"], values["client_id"], values["title"], values["description"], values["category"], values["target_date"], values["status"], created_at, updated_at, deleted_at, completed_at))
+        accepted_goals.append(values["client_id"])
+
+    db.commit()
+    db.close()
+    return jsonify({"server_time": timestamp, "accepted": {"tasks": accepted_tasks, "goals": accepted_goals}, "conflicts": conflicts})
+
+
+def integration_key_auth(required_scope):
+    def decorator(fn):
+        @wraps(fn)
+        def wrapped(*args, **kwargs):
+            header = request.headers.get("Authorization", "")
+            if not header.startswith("Bearer tly_live_"):
+                return error("A Taskly integration API key is required", 401)
+            token = header[7:].strip()
+            digest = hashlib.sha256(token.encode()).hexdigest()
+            db = connect()
+            row = db.execute("""SELECT k.id,k.user_id,k.scopes,k.revoked_at,u.email FROM integration_keys k JOIN users u ON u.id=k.user_id WHERE k.token_hash=?""", (digest,)).fetchone()
+            if not row or row["revoked_at"] is not None:
+                db.close()
+                return error("Invalid or revoked integration key", 401)
+            import json
+            try:
+                scopes = json.loads(row["scopes"])
+            except (TypeError, ValueError):
+                scopes = []
+            if required_scope not in scopes:
+                db.close()
+                return error("This integration key does not have the required scope", 403)
+            db.execute("UPDATE integration_keys SET last_used_at=? WHERE id=?", (epoch(), row["id"]))
+            db.commit()
+            db.close()
+            g.user = {"id": row["user_id"], "email": row["email"]}
+            g.integration_key_id = row["id"]
+            return fn(*args, **kwargs)
+        return wrapped
+    return decorator
+
+
+def record_integration_audit(user_id, action, resource_type, client_id=None):
+    db = connect()
+    db.execute(
+        "INSERT INTO integration_audit(id,user_id,key_id,action,resource_type,resource_client_id,occurred_at) VALUES(?,?,?,?,?,?,?)",
+        (str(uuid4()), user_id, getattr(g, "integration_key_id", None), action, resource_type, client_id, epoch())
+    )
+    db.commit()
+    db.close()
+
+
+@app.post("/v1/integrations/chatgpt/keys")
+@require_auth
+def create_chatgpt_key():
+    import json
+    data = body() or {}
+    name = valid_text(data, "name", 80, True)
+    scopes = data.get("scopes", ["read"])
+    if not name or not isinstance(scopes, list) or not scopes or any(x not in ("read", "write") for x in scopes):
+        return error("Provide a key name and valid read/write scopes", 422)
+    scopes = sorted(set(scopes))
+    raw = "tly_live_" + secrets.token_urlsafe(36)
+    key_id = str(uuid4())
+    timestamp = epoch()
+    db = connect()
+    db.execute("INSERT INTO integration_keys(id,user_id,name,token_hash,token_prefix,scopes,created_at) VALUES(?,?,?,?,?,?,?)", (
+        key_id, g.user["id"], name, hashlib.sha256(raw.encode()).hexdigest(), raw[:16], json.dumps(scopes), timestamp))
+    db.commit()
+    db.close()
+    return jsonify({"id": key_id, "name": name, "api_key": raw, "prefix": raw[:16], "scopes": scopes, "created_at": timestamp, "warning": "Copy this key now. It cannot be retrieved again."}), 201
+
+
+@app.get("/v1/integrations/chatgpt/keys")
+@require_auth
+def list_chatgpt_keys():
+    import json
+    db = connect()
+    rows = db.execute("SELECT id,name,token_prefix,scopes,created_at,last_used_at,revoked_at FROM integration_keys WHERE user_id=? ORDER BY created_at DESC", (g.user["id"],)).fetchall()
+    db.close()
+    result = []
+    for row in rows:
+        item = dict(row)
+        try: item["scopes"] = json.loads(item["scopes"])
+        except (TypeError, ValueError): item["scopes"] = []
+        item["prefix"] = item.pop("token_prefix")
+        result.append(item)
+    return jsonify(result)
+
+
+@app.delete("/v1/integrations/chatgpt/keys/<key_id>")
+@require_auth
+def revoke_chatgpt_key(key_id):
+    db = connect()
+    result = db.execute("UPDATE integration_keys SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL", (epoch(), key_id, g.user["id"]))
+    db.commit()
+    db.close()
+    if result.rowcount == 0:
+        return error("Integration key not found or already revoked", 404)
+    return jsonify({"success": True, "id": key_id})
+
+
+@app.get("/v1/integrations/chatgpt/tasks")
+@integration_key_auth("read")
+def chatgpt_tasks():
+    db = connect()
+    rows = db.execute("SELECT * FROM tasks WHERE user_id=? AND deleted_at IS NULL ORDER BY updated_at DESC", (g.user["id"],)).fetchall()
+    db.close()
+    return jsonify([task_dict(row) for row in rows])
+
+
+@app.get("/v1/integrations/chatgpt/goals")
+@integration_key_auth("read")
+def chatgpt_goals():
+    db = connect()
+    rows = db.execute("SELECT * FROM goals WHERE user_id=? AND deleted_at IS NULL ORDER BY updated_at DESC", (g.user["id"],)).fetchall()
+    db.close()
+    return jsonify([goal_dict(row) for row in rows])
+
+
+@app.post("/v1/integrations/chatgpt/tasks")
+@integration_key_auth("write")
+def chatgpt_create_task():
+    data = body()
+    values = validate_record(data, TASK_FIELDS, True)
+    if not values:
+        return error("Invalid task data", 422)
+    timestamp = epoch()
+    db = connect()
+    existing = db.execute("SELECT * FROM tasks WHERE user_id=? AND client_id=?", (g.user["id"], values["client_id"])).fetchone()
+    if existing:
+        db.close()
+        return error("A task with this client_id already exists; use PUT to update it", 409)
+    item_id = str(uuid4())
+    db.execute("INSERT INTO tasks(id,user_id,client_id,title,description,due_date,scheduled_time,priority,is_completed,goal_id,created_at,updated_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        item_id, g.user["id"], values["client_id"], values["title"], values["description"], values["due_date"], values["scheduled_time"], values["priority"], values["is_completed"], values["goal_id"], timestamp, timestamp, timestamp if values["is_completed"] else None))
+    db.commit()
+    row = db.execute("SELECT * FROM tasks WHERE id=?", (item_id,)).fetchone()
+    db.close()
+    record_integration_audit(g.user["id"], "create", "task", values["client_id"])
+    return jsonify(task_dict(row)), 201
+
+
+@app.put("/v1/integrations/chatgpt/tasks/<client_id>")
+@integration_key_auth("write")
+def chatgpt_update_task(client_id):
+    data = body()
+    values = validate_record(data, TASK_FIELDS, True)
+    if not values or values["client_id"] != client_id:
+        return error("Invalid task data or client_id mismatch", 422)
+    db = connect()
+    result = db.execute("UPDATE tasks SET title=?,description=?,due_date=?,scheduled_time=?,priority=?,is_completed=?,goal_id=?,updated_at=?,completed_at=?,version=version+1 WHERE user_id=? AND client_id=? AND deleted_at IS NULL", (
+        values["title"], values["description"], values["due_date"], values["scheduled_time"], values["priority"], values["is_completed"], values["goal_id"], epoch(), epoch() if values["is_completed"] else None, g.user["id"], client_id))
+    if result.rowcount == 0:
+        db.close()
+        return error("Task not found", 404)
+    row = db.execute("SELECT * FROM tasks WHERE user_id=? AND client_id=?", (g.user["id"], client_id)).fetchone()
+    db.commit()
+    db.close()
+    record_integration_audit(g.user["id"], "update", "task", client_id)
+    return jsonify(task_dict(row))
+
+
+@app.post("/v1/integrations/chatgpt/goals")
+@integration_key_auth("write")
+def chatgpt_create_goal():
+    data = body()
+    values = validate_record(data, GOAL_FIELDS)
+    if not values:
+        return error("Invalid goal data", 422)
+    timestamp = epoch()
+    db = connect()
+    existing = db.execute("SELECT id FROM goals WHERE user_id=? AND client_id=?", (g.user["id"], values["client_id"])).fetchone()
+    if existing:
+        db.close()
+        return error("A goal with this client_id already exists; use PUT to update it", 409)
+    item_id = str(uuid4())
+    db.execute("INSERT INTO goals(id,user_id,client_id,title,description,category,target_date,status,created_at,updated_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", (
+        item_id, g.user["id"], values["client_id"], values["title"], values["description"], values["category"], values["target_date"], values["status"], timestamp, timestamp, timestamp if values["status"] == "COMPLETED" else None))
+    db.commit()
+    row = db.execute("SELECT * FROM goals WHERE id=?", (item_id,)).fetchone()
+    db.close()
+    record_integration_audit(g.user["id"], "create", "goal", values["client_id"])
+    return jsonify(goal_dict(row)), 201
+
+
+@app.put("/v1/integrations/chatgpt/goals/<client_id>")
+@integration_key_auth("write")
+def chatgpt_update_goal(client_id):
+    data = body()
+    values = validate_record(data, GOAL_FIELDS)
+    if not values or values["client_id"] != client_id:
+        return error("Invalid goal data or client_id mismatch", 422)
+    db = connect()
+    result = db.execute("UPDATE goals SET title=?,description=?,category=?,target_date=?,status=?,updated_at=?,completed_at=?,version=version+1 WHERE user_id=? AND client_id=? AND deleted_at IS NULL", (
+        values["title"], values["description"], values["category"], values["target_date"], values["status"], epoch(), epoch() if values["status"] == "COMPLETED" else None, g.user["id"], client_id))
+    if result.rowcount == 0:
+        db.close()
+        return error("Goal not found", 404)
+    row = db.execute("SELECT * FROM goals WHERE user_id=? AND client_id=?", (g.user["id"], client_id)).fetchone()
+    db.commit()
+    db.close()
+    record_integration_audit(g.user["id"], "update", "goal", client_id)
+    return jsonify(goal_dict(row))
+
+
+@app.delete("/v1/integrations/chatgpt/tasks/<client_id>")
+@integration_key_auth("write")
+def chatgpt_delete_task(client_id):
+    timestamp = epoch()
+    db = connect()
+    result = db.execute("UPDATE tasks SET deleted_at=?,updated_at=?,version=version+1 WHERE user_id=? AND client_id=? AND deleted_at IS NULL", (timestamp, timestamp, g.user["id"], client_id))
+    db.commit()
+    db.close()
+    if result.rowcount == 0:
+        return error("Task not found", 404)
+    record_integration_audit(g.user["id"], "delete", "task", client_id)
+    return jsonify({"success": True, "client_id": client_id})
+
+
+@app.delete("/v1/integrations/chatgpt/goals/<client_id>")
+@integration_key_auth("write")
+def chatgpt_delete_goal(client_id):
+    timestamp = epoch()
+    db = connect()
+    result = db.execute("UPDATE goals SET deleted_at=?,updated_at=?,version=version+1 WHERE user_id=? AND client_id=? AND deleted_at IS NULL", (timestamp, timestamp, g.user["id"], client_id))
+    db.commit()
+    db.close()
+    if result.rowcount == 0:
+        return error("Goal not found", 404)
+    record_integration_audit(g.user["id"], "delete", "goal", client_id)
+    return jsonify({"success": True, "client_id": client_id})
+
+
+@app.get("/v1/integrations/chatgpt/audit")
+@integration_key_auth("read")
+def chatgpt_audit():
+    db = connect()
+    rows = db.execute("SELECT action,resource_type,resource_client_id,occurred_at FROM integration_audit WHERE user_id=? ORDER BY occurred_at DESC LIMIT 100", (g.user["id"],)).fetchall()
+    db.close()
+    return jsonify([dict(row) for row in rows])
+
+
+@app.get("/v1/integrations/chatgpt/openapi.json")
+def chatgpt_openapi():
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Taskly Personal Planner API", "version": "1.0.0", "description": "Read and manage the authenticated user's Taskly tasks and goals. Use a Taskly integration API key with explicit read and/or write scopes."},
+        "servers": [{"url": os.getenv("TASKLY_PUBLIC_URL", request.url_root.rstrip("/"))}],
+        "security": [{"TasklyBearer": []}],
+        "paths": {
+            "/v1/integrations/chatgpt/tasks": {
+                "get": {"operationId": "listTasks", "summary": "Read active Taskly tasks", "responses": {"200": {"description": "Tasks"}}},
+                "post": {"operationId": "createTask", "summary": "Create a Taskly task", "requestBody": {"required": True, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskInput"}}}}, "responses": {"201": {"description": "Created task"}}}
+            },
+            "/v1/integrations/chatgpt/tasks/{client_id}": {
+                "put": {"operationId": "updateTask", "summary": "Update a Taskly task", "parameters": [{"name": "client_id", "in": "path", "required": True, "schema": {"type": "string"}}], "requestBody": {"required": True, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskInput"}}}}, "responses": {"200": {"description": "Updated task"}}},
+                "delete": {"operationId": "deleteTask", "summary": "Delete a Taskly task", "parameters": [{"name": "client_id", "in": "path", "required": True, "schema": {"type": "string"}}], "responses": {"200": {"description": "Deleted task"}}}
+            },
+            "/v1/integrations/chatgpt/goals": {
+                "get": {"operationId": "listGoals", "summary": "Read active Taskly goals", "responses": {"200": {"description": "Goals"}}},
+                "post": {"operationId": "createGoal", "summary": "Create a Taskly goal", "requestBody": {"required": True, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GoalInput"}}}}, "responses": {"201": {"description": "Created goal"}}}
+            },
+            "/v1/integrations/chatgpt/goals/{client_id}": {
+                "put": {"operationId": "updateGoal", "summary": "Update a Taskly goal", "parameters": [{"name": "client_id", "in": "path", "required": True, "schema": {"type": "string"}}], "requestBody": {"required": True, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GoalInput"}}}}, "responses": {"200": {"description": "Updated goal"}}},
+                "delete": {"operationId": "deleteGoal", "summary": "Delete a Taskly goal", "parameters": [{"name": "client_id", "in": "path", "required": True, "schema": {"type": "string"}}], "responses": {"200": {"description": "Deleted goal"}}}
+            },
+            "/v1/integrations/chatgpt/audit": {"get": {"operationId": "listIntegrationAudit", "summary": "Read recent changes made through the ChatGPT integration", "responses": {"200": {"description": "Recent integration activity"}}}}
+        },
+        "components": {"securitySchemes": {"TasklyBearer": {"type": "http", "scheme": "bearer"}}, "schemas": {
+            "TaskInput": {"type": "object", "required": ["client_id", "title"], "properties": {"client_id": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"}, "due_date": {"type": ["integer", "null"]}, "scheduled_time": {"type": ["string", "null"]}, "priority": {"type": "string", "enum": ["LOW", "NORMAL", "HIGH"]}, "is_completed": {"type": "boolean"}, "goal_id": {"type": ["string", "null"]}}},
+            "GoalInput": {"type": "object", "required": ["client_id", "title"], "properties": {"client_id": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"}, "category": {"type": "string"}, "target_date": {"type": ["integer", "null"]}, "status": {"type": "string", "enum": ["ACTIVE", "COMPLETED", "PAUSED"]}}}
+        }}
+    }
+    return jsonify(spec)
 
 
 if __name__ == "__main__":
