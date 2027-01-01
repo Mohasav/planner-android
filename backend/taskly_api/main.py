@@ -9,6 +9,17 @@ from uuid import uuid4
 
 from flask import Flask, request, jsonify, g
 
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
+if DATABASE_URL:
+    import pg8000.dbapi
+    INTEGRITY_ERRORS = (sqlite3.IntegrityError, pg8000.dbapi.IntegrityError)
+else:
+    INTEGRITY_ERRORS = (sqlite3.IntegrityError,)
+
+
 app = Flask(__name__)
 
 DB_PATH = os.getenv("TASKLY_DB_PATH", "taskly.db")
@@ -23,11 +34,79 @@ def epoch():
     return int(now().timestamp() * 1000)
 
 
+class QueryResult:
+    def __init__(self, cursor, postgres=False):
+        self.cursor = cursor
+        self.postgres = postgres
+
+    @property
+    def rowcount(self):
+        return self.cursor.rowcount
+
+    def fetchone(self):
+        row = self.cursor.fetchone()
+        if row is None or not self.postgres:
+            return row
+        return dict(zip([c[0] for c in self.cursor.description], row))
+
+    def fetchall(self):
+        rows = self.cursor.fetchall()
+        if not self.postgres:
+            return rows
+        names = [c[0] for c in self.cursor.description]
+        return [dict(zip(names, row)) for row in rows]
+
+
+class Database:
+    def __init__(self, connection, postgres=False):
+        self.connection = connection
+        self.postgres = postgres
+
+    def execute(self, sql, params=()):
+        if self.postgres:
+            sql = sql.replace("?", "%s")
+            cursor = self.connection.cursor()
+            cursor.execute(sql, params)
+            return QueryResult(cursor, True)
+
+        return QueryResult(self.connection.execute(sql, params))
+
+    def executescript(self, script):
+        if self.postgres:
+            script = script.replace(" COLLATE NOCASE", "")
+            for statement in script.split(";"):
+                if statement.strip():
+                    self.execute(statement)
+        else:
+            self.connection.executescript(script)
+
+    def commit(self):
+        self.connection.commit()
+
+    def close(self):
+        self.connection.close()
+
+
 def connect():
-    db = sqlite3.connect(DB_PATH, timeout=30)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
-    return db
+    if DATABASE_URL:
+        from urllib.parse import urlparse, unquote
+
+        parsed = urlparse(DATABASE_URL)
+        connection = pg8000.dbapi.connect(
+            user=unquote(parsed.username or ""),
+            password=unquote(parsed.password or ""),
+            host=parsed.hostname,
+            port=parsed.port or 5432,
+            database=(parsed.path or "/").lstrip("/"),
+            ssl_context=True,
+            timeout=15
+        )
+        return Database(connection, postgres=True)
+
+    connection = sqlite3.connect(DB_PATH, timeout=30)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    return Database(connection)
 
 
 def initialize():
@@ -296,7 +375,7 @@ def register():
             (user["id"], user["email"], password_hash(password), epoch())
         )
         db.commit()
-    except sqlite3.IntegrityError:
+    except INTEGRITY_ERRORS:
         db.close()
         return error("An account with this email already exists", 409)
 
