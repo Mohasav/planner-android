@@ -374,6 +374,7 @@ private fun TaskDialog(onDismiss: () -> Unit,
 
 @Composable
 private fun GoalsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
+    val context = LocalContext.current
     val goals by vm.goals.collectAsState()
     var showDialog by remember { mutableStateOf(false) }
     var milestoneGoal by remember { mutableStateOf<GoalEntity?>(null) }
@@ -383,7 +384,22 @@ private fun GoalsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("${goals.count { it.status == "ACTIVE" }} active goals",
                 color = Grey, modifier = Modifier.weight(1f))
-            Button(onClick = { showDialog = true }) { Icon(Icons.Outlined.Add, null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(4.dp)); Text("Goal") }
+            TextButton(onClick = {
+                vm.importNovaraChecklist { count ->
+                    android.widget.Toast.makeText(
+                        context,
+                        "Novara checklist imported: $count new tasks",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }) {
+                Text("Import Novara", color = Mint, fontSize = 11.sp)
+            }
+            Button(onClick = { showDialog = true }) {
+                Icon(Icons.Outlined.Add, null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Goal")
+            }
         }
         Spacer(Modifier.height(10.dp))
         if (goals.isEmpty()) EmptyState("Think bigger.", "Create a goal and break it into milestones.")
@@ -419,13 +435,44 @@ private fun GoalsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
                             color = Grey, fontSize = 11.sp,
                             modifier = Modifier.padding(top = 5.dp))
                         milestones.forEach { milestone ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(milestone.isCompleted,
-                                    { vm.toggleMilestone(milestone) })
-                                Text(milestone.title, Modifier.weight(1f),
-                                    color = Ink, fontSize = 12.sp)
-                                IconButton(onClick = { vm.deleteMilestone(milestone) }) {
-                                    Icon(Icons.Outlined.Close, "Delete milestone", tint = Grey)
+                            val milestoneTasks by db.taskDao()
+                                .observeTasksForMilestone(milestone.id)
+                                .collectAsState(initial = emptyList())
+
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(milestone.isCompleted,
+                                        { vm.toggleMilestone(milestone) })
+                                    Text(milestone.title, Modifier.weight(1f),
+                                        color = Ink, fontSize = 12.sp)
+                                    IconButton(onClick = { vm.deleteMilestone(milestone) }) {
+                                        Icon(Icons.Outlined.Close, "Delete milestone", tint = Grey)
+                                    }
+                                }
+
+                                if (milestoneTasks.isNotEmpty()) {
+                                    Column(
+                                        Modifier.padding(start = 18.dp, bottom = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        milestoneTasks.forEach { task ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Checkbox(
+                                                    checked = task.isCompleted,
+                                                    onCheckedChange = {
+                                                        vm.toggleTask(task, context)
+                                                    }
+                                                )
+                                                Text(
+                                                    task.title,
+                                                    color = if (task.isCompleted) Grey else Ink,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
