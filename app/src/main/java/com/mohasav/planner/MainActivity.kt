@@ -384,17 +384,6 @@ private fun GoalsScreen(vm: PlannerViewModel, db: PlannerDatabase) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("${goals.count { it.status == "ACTIVE" }} active goals",
                 color = Grey, modifier = Modifier.weight(1f))
-            TextButton(onClick = {
-                vm.importNovaraChecklist { count ->
-                    android.widget.Toast.makeText(
-                        context,
-                        "Novara checklist imported: $count new tasks",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                }
-            }) {
-                Text("Import Novara", color = Mint, fontSize = 11.sp)
-            }
             Button(onClick = { showDialog = true }) {
                 Icon(Icons.Outlined.Add, null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(4.dp))

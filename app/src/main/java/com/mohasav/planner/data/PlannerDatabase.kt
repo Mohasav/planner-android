@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -15,7 +17,7 @@ import androidx.room.RoomDatabase
         RewardTransactionEntity::class,
         AchievementEntity::class
     ],
-    version = 1,
+    version = 3,
     exportSchema = false
 )
 abstract class PlannerDatabase : RoomDatabase() {
@@ -28,6 +30,29 @@ abstract class PlannerDatabase : RoomDatabase() {
     abstract fun achievementDao(): AchievementDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN clientId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN deletedAt INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN syncStatus TEXT NOT NULL DEFAULT 'PENDING'")
+                db.execSQL("UPDATE tasks SET clientId = lower(hex(randomblob(16))), updatedAt = createdAt")
+
+                db.execSQL("ALTER TABLE goals ADD COLUMN clientId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE goals ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE goals ADD COLUMN deletedAt INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE goals ADD COLUMN syncStatus TEXT NOT NULL DEFAULT 'PENDING'")
+                db.execSQL("UPDATE goals SET clientId = lower(hex(randomblob(16))), updatedAt = createdAt")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN milestoneId INTEGER DEFAULT NULL")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tasks_milestoneId ON tasks(milestoneId)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: PlannerDatabase? = null
 
@@ -37,7 +62,9 @@ abstract class PlannerDatabase : RoomDatabase() {
                     context.applicationContext,
                     PlannerDatabase::class.java,
                     "planner_database"
-                ).build().also { INSTANCE = it }
+                )
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .build().also { INSTANCE = it }
             }
         }
     }
