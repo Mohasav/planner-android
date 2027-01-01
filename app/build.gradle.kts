@@ -44,5 +44,13 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.core:core-ktx:1.17.0")
 
+    // Taskly cloud API
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // Automatic background synchronization
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
