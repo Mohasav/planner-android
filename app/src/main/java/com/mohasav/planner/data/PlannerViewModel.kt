@@ -3,6 +3,8 @@ package com.mohasav.planner.data
 import androidx.lifecycle.ViewModel
 import android.content.Context
 import com.mohasav.planner.TaskReminderScheduler
+import com.mohasav.planner.TasklySyncScheduler
+import com.mohasav.planner.SecureTokenStore
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.SharingStarted
@@ -11,7 +13,17 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-class PlannerViewModel(private val db: PlannerDatabase) : ViewModel() {
+class PlannerViewModel(
+    private val db: PlannerDatabase,
+    private val appContext: Context
+) : ViewModel() {
+
+    private fun requestCloudSync() {
+        if (SecureTokenStore.read(appContext) != null) {
+            TasklySyncScheduler.enqueueNow(appContext)
+        }
+    }
+
 
     val tasks = db.taskDao().observeAllTasks().stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
@@ -45,18 +57,23 @@ class PlannerViewModel(private val db: PlannerDatabase) : ViewModel() {
                 )
             )
             if (dueDate != null) TaskReminderScheduler.schedule(context, taskId, title.trim(), dueDate, time)
+            requestCloudSync()
         }
     }
 
     fun toggleTask(task: TaskEntity, context: Context) {
         viewModelScope.launch {
             val completing = !task.isCompleted
+            val timestamp = maxOf(System.currentTimeMillis(), task.updatedAt + 1)
             db.taskDao().updateTask(
                 task.copy(
                     isCompleted = completing,
-                    completedAt = if (completing) System.currentTimeMillis() else null
+                    completedAt = if (completing) timestamp else null,
+                    updatedAt = timestamp,
+                    syncStatus = "PENDING"
                 )
             )
+            requestCloudSync()
             if (completing) {
                 TaskReminderScheduler.cancel(context, task.id)
                 db.rewardDao().addTransaction(
@@ -75,7 +92,13 @@ class PlannerViewModel(private val db: PlannerDatabase) : ViewModel() {
     fun deleteTask(task: TaskEntity, context: Context) {
         viewModelScope.launch {
             TaskReminderScheduler.cancel(context, task.id)
-            db.taskDao().deleteTask(task)
+            val timestamp = maxOf(System.currentTimeMillis(), task.updatedAt + 1)
+            db.taskDao().updateTask(task.copy(
+                deletedAt = timestamp,
+                updatedAt = timestamp,
+                syncStatus = "PENDING"
+            ))
+            requestCloudSync()
         }
     }
 
@@ -89,18 +112,23 @@ class PlannerViewModel(private val db: PlannerDatabase) : ViewModel() {
                     category = category
                 )
             )
+            requestCloudSync()
         }
     }
 
     fun toggleGoal(goal: GoalEntity) {
         viewModelScope.launch {
             val completing = goal.status != "COMPLETED"
+            val timestamp = maxOf(System.currentTimeMillis(), goal.updatedAt + 1)
             db.goalDao().updateGoal(
                 goal.copy(
                     status = if (completing) "COMPLETED" else "ACTIVE",
-                    completedAt = if (completing) System.currentTimeMillis() else null
+                    completedAt = if (completing) timestamp else null,
+                    updatedAt = timestamp,
+                    syncStatus = "PENDING"
                 )
             )
+            requestCloudSync()
             if (completing) {
                 db.rewardDao().addTransaction(
                     RewardTransactionEntity(
@@ -116,7 +144,15 @@ class PlannerViewModel(private val db: PlannerDatabase) : ViewModel() {
     }
 
     fun deleteGoal(goal: GoalEntity) {
-        viewModelScope.launch { db.goalDao().deleteGoal(goal) }
+        viewModelScope.launch {
+            val timestamp = maxOf(System.currentTimeMillis(), goal.updatedAt + 1)
+            db.goalDao().updateGoal(goal.copy(
+                deletedAt = timestamp,
+                updatedAt = timestamp,
+                syncStatus = "PENDING"
+            ))
+            requestCloudSync()
+        }
     }
 
     fun addMilestone(goalId: Long, title: String) {
@@ -226,11 +262,14 @@ class PlannerViewModel(private val db: PlannerDatabase) : ViewModel() {
         }
     }
 
-    class Factory(private val db: PlannerDatabase) : ViewModelProvider.Factory {
+    class Factory(
+        private val db: PlannerDatabase,
+        private val context: Context
+    ) : ViewModelProvider.Factory {
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             if (modelClass.isAssignableFrom(PlannerViewModel::class.java)) {
                 @Suppress("UNCHECKED_CAST")
-                return PlannerViewModel(db) as T
+                return PlannerViewModel(db, context.applicationContext) as T
             }
             throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")
         }

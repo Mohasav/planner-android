@@ -1,38 +1,58 @@
 # Taskly API
 
-Cloud backend for Taskly Android.
+Flask API for Taskly accounts, task/goal synchronization and scoped ChatGPT Actions.
+
+## Local setup
+
+```bash
+cd backend
+python -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+TASKLY_DB_PATH=taskly.db python -m taskly_api.main
+```
+
+The development server listens on `127.0.0.1:8000`. For production use Gunicorn and a managed PostgreSQL database through `DATABASE_URL`. Do not rely on ephemeral container storage for production SQLite data.
 
 ## Production
 
-- Platform: Render
-- Runtime: Python 3.12
-- Framework: Flask
-- Server: Gunicorn
-- Database: SQLite on persistent Render disk
+Render configuration is in `render.yaml`. Configure `DATABASE_URL` as a private secret pointing to the production PostgreSQL database. Keep database credentials out of Git. The API uses `TASKLY_SESSION_DAYS` to configure session lifetime.
 
-## Health
+## Routes
 
-GET /health
+### Authentication
+- `POST /v1/auth/register`
+- `POST /v1/auth/login`
+- `POST /v1/auth/logout`
+- `GET /v1/me`
 
-## Authentication
+### Task and goal data (session bearer token)
+- `GET|POST /v1/tasks`
+- `PUT|DELETE /v1/tasks/{task_id}`
+- `GET|POST /v1/goals`
+- `PUT|DELETE /v1/goals/{goal_id}`
+- `POST /v1/sync/push`
+- `GET /v1/sync/snapshot`
 
-POST /v1/auth/register
-POST /v1/auth/login
-POST /v1/auth/logout
+Sync pushes are idempotent by `(user_id, client_id)`. Server timestamps prevent stale client updates from replacing newer server data. Deleted records remain as tombstones so other devices can receive deletions.
 
-## User data
+### ChatGPT integration
+- `POST /v1/integrations/chatgpt/keys` (session token; create scoped key)
+- `GET /v1/integrations/chatgpt/keys` (session token; list metadata only)
+- `DELETE /v1/integrations/chatgpt/keys/{key_id}` (session token; revoke)
+- `GET|POST /v1/integrations/chatgpt/tasks`
+- `PUT|DELETE /v1/integrations/chatgpt/tasks/{client_id}`
+- `GET|POST /v1/integrations/chatgpt/goals`
+- `PUT|DELETE /v1/integrations/chatgpt/goals/{client_id}`
+- `GET /v1/integrations/chatgpt/audit`
+- `GET /v1/integrations/chatgpt/openapi.json`
 
-GET /v1/me
-GET /v1/tasks
-POST /v1/tasks
-PUT /v1/tasks/{task_id}
-DELETE /v1/tasks/{task_id}
+Integration API keys use `tly_live_` prefixes, are stored as SHA-256 hashes, and are returned only once. `read` and `write` scopes are enforced server-side. Integration changes are recorded in `integration_audit`.
 
-GET /v1/goals
-POST /v1/goals
-PUT /v1/goals/{goal_id}
-DELETE /v1/goals/{goal_id}
+## Tests
 
-GET /v1/sync/snapshot
+```bash
+PYTHONPATH=. python -m unittest discover -s tests -v
+```
 
-All user data endpoints require a Bearer access token.
+Tests cover registration, idempotent sync, tombstones, stale-update conflicts, API key scope enforcement, revocation, ChatGPT task operations, audit history and OpenAPI output.

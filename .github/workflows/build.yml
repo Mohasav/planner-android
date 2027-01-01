@@ -1,7 +1,6 @@
 name: Taskly Release
 
 on:
-  workflow_dispatch:
   push:
     tags:
       - 'v*'
@@ -57,7 +56,8 @@ jobs:
           BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
           UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
           ALIGNED="$RUNNER_TEMP/taskly-aligned.apk"
-          SIGNED="app/build/outputs/apk/release/Taskly-v1.0.0.apk"
+          RELEASE_TAG="${GITHUB_REF_NAME}"
+          SIGNED="app/build/outputs/apk/release/Taskly-${RELEASE_TAG}.apk"
 
           test -f "$UNSIGNED"
           "$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED" "$ALIGNED"
@@ -76,7 +76,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Taskly v1.0.0
+          tag_name: ${{ github.ref_name }}
+          name: Taskly ${{ github.ref_name }}
           generate_release_notes: true
-          files: app/build/outputs/apk/release/Taskly-v1.0.0.apk
+          files: app/build/outputs/apk/release/Taskly-${{ github.ref_name }}.apk

@@ -1,0 +1,28 @@
+Taskly 2.1.0 consolidated update
+
+Android UI
+- Deep Ocean visual system with navy surfaces, teal accents and consistent Material icons.
+- Updated dashboard, task and goal screens, profile, task history, settings and rewards.
+- Existing offline planner remains the default experience.
+
+Cloud and account
+- Optional account sign-in and registration are available from Profile > Settings.
+- Session tokens are encrypted with Android Keystore-backed AES/GCM storage.
+- WorkManager runs task/goal sync when network connectivity is available.
+- Local edits remain queued while offline; task and goal deletions are retained as tombstones.
+- Sync uses stable client IDs and server timestamps to avoid overwriting newer remote records.
+
+ChatGPT integration
+- Taskly settings can create, list and revoke scoped ChatGPT API keys.
+- Keys are shown only once and stored as hashes on the backend.
+- Read/write scope enforcement, task/goal CRUD and integration audit records are implemented.
+- OpenAPI document: /v1/integrations/chatgpt/openapi.json
+- ChatGPT Action registration remains a user-side setup step using the generated key.
+
+Database
+- No new Room columns were introduced by this update. The existing Room v1->v2 migration already adds clientId, updatedAt, deletedAt and syncStatus to tasks and goals; v2->v3 adds milestoneId to tasks.
+- Backend initialization safely adds completed_at to older task/goal tables.
+
+Verification
+- Backend unit/integration tests are in backend/tests/test_api.py.
+- Android APK build must be run by GitHub Actions or an Android SDK environment. This workspace does not contain a usable Android SDK/Gradle wrapper, so no local APK build is claimed.
