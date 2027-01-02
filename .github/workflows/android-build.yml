@@ -2,9 +2,9 @@ name: Taskly Android Build
 
 on:
   push:
-    branches: [main, taskly-cloud-sync-integration]
+    branches: [main, taskly-cloud-sync-integration, feature/taskly-remote-mcp]
   pull_request:
-    branches: [main, taskly-cloud-sync-integration]
+    branches: [main, taskly-cloud-sync-integration, feature/taskly-remote-mcp]
   workflow_dispatch:
 
 permissions:
