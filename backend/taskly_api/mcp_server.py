@@ -443,3 +443,10 @@ def get_productivity_summary(ctx: Context) -> dict[str, int]:
             "tasks_total": int(task_counts["total"] or 0),
             "tasks_completed": int(task_counts["completed"] or 0),
             "tasks_pending": int(task_counts["pending"] or 0),
+            "tasks_overdue": int(task_counts["overdue"] or 0),
+            "goals_total": int(goal_counts["total"] or 0),
+            "goals_completed": int(goal_counts["completed"] or 0),
+            "goals_active": int(goal_counts["active"] or 0),
+        }
+    finally:
+        db.close()
