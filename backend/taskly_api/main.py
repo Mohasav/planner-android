@@ -176,20 +176,134 @@ def initialize():
     CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id);
     CREATE INDEX IF NOT EXISTS idx_goals_user ON goals(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id);
-    CREATE TABLE IF NOT EXISTS integration_audit (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        key_id TEXT REFERENCES integration_keys(id) ON DELETE SET NULL,
-        action TEXT NOT NULL,
-        resource_type TEXT NOT NULL,
-        resource_client_id TEXT,
-        occurred_at BIGINT NOT NULL
-    );
 
     CREATE INDEX IF NOT EXISTS idx_integration_keys_user ON integration_keys(user_id);
-    CREATE INDEX IF NOT EXISTS idx_integration_audit_user ON integration_audit(user_id, occurred_at);
     """)
-    # Safe upgrades for databases created before completion timestamps were added.
+    # Safe, idempotent upgrades for existing Taskly databases.
+    if DATABASE_URL:
+        db.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_at BIGINT")
+        db.execute("ALTER TABLE goals ADD COLUMN IF NOT EXISTS completed_at BIGINT")
+        db.execute("ALTER TABLE users ALTER COLUMN created_at TYPE BIGINT")
+        db.execute("ALTER TABLE user_sessions ALTER COLUMN expires_at TYPE BIGINT")
+
+        # Upgrade legacy integration key schemas without dropping old columns.
+        for statement in (
+            "ALTER TABLE integration_keys ADD COLUMN IF NOT EXISTS id TEXT",
+            "ALTER TABLE integration_keys ADD COLUMN IF NOT EXISTS name TEXT",
+            "ALTER TABLE integration_keys ADD COLUMN IF NOT EXISTS token_hash TEXT",
+            "ALTER TABLE integration_keys ADD COLUMN IF NOT EXISTS token_prefix TEXT",
+            "ALTER TABLE integration_keys ADD COLUMN IF NOT EXISTS scopes TEXT",
+            "ALTER TABLE integration_keys ADD COLUMN IF NOT EXISTS revoked_at BIGINT",
+            "ALTER TABLE integration_keys ADD COLUMN IF NOT EXISTS key_hash TEXT",
+            "ALTER TABLE integration_keys ADD COLUMN IF NOT EXISTS label TEXT",
+        ):
+            db.execute(statement)
+
+        db.execute("""
+            UPDATE integration_keys
+            SET id = COALESCE(NULLIF(id, ''), md5(COALESCE(key_hash, token_hash, '') || ':' || user_id)),
+                token_hash = COALESCE(NULLIF(token_hash, ''), key_hash),
+                key_hash = COALESCE(NULLIF(key_hash, ''), token_hash),
+                name = COALESCE(NULLIF(name, ''), NULLIF(label, ''), 'ChatGPT'),
+                label = COALESCE(NULLIF(label, ''), NULLIF(name, ''), 'ChatGPT'),
+                token_prefix = COALESCE(NULLIF(token_prefix, ''), left(COALESCE(token_hash, key_hash, ''), 16)),
+                scopes = COALESCE(NULLIF(scopes, ''), '["read","write"]')
+        """)
+
+        db.execute("ALTER TABLE integration_keys ALTER COLUMN id SET NOT NULL")
+        db.execute("ALTER TABLE integration_keys ALTER COLUMN name SET DEFAULT 'ChatGPT'")
+        db.execute("ALTER TABLE integration_keys ALTER COLUMN name SET NOT NULL")
+        db.execute("ALTER TABLE integration_keys ALTER COLUMN token_hash SET NOT NULL")
+        db.execute("ALTER TABLE integration_keys ALTER COLUMN token_prefix SET DEFAULT ''")
+        db.execute("ALTER TABLE integration_keys ALTER COLUMN token_prefix SET NOT NULL")
+        db.execute("""ALTER TABLE integration_keys ALTER COLUMN scopes SET DEFAULT '["read","write"]'""")
+        db.execute("ALTER TABLE integration_keys ALTER COLUMN scopes SET NOT NULL")
+
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_keys_id ON integration_keys(id)")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_keys_token_hash ON integration_keys(token_hash)")
+
+        for table, columns in {
+            "tasks": ("due_date", "created_at", "updated_at", "deleted_at", "completed_at"),
+            "goals": ("target_date", "created_at", "updated_at", "deleted_at", "completed_at"),
+            "integration_keys": ("created_at", "last_used_at", "revoked_at"),
+        }.items():
+            for column in columns:
+                db.execute(f"ALTER TABLE {table} ALTER COLUMN {column} TYPE BIGINT")
+
+    else:
+        # SQLite upgrades, including databases with the older key_hash schema.
+        for table in ("tasks", "goals"):
+            columns = db.execute(f"PRAGMA table_info({table})").fetchall()
+            if columns and "completed_at" not in {row["name"] for row in columns}:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN completed_at BIGINT")
+
+        columns = {
+            row["name"]
+            for row in db.execute("PRAGMA table_info(integration_keys)").fetchall()
+        }
+
+        additions = {
+            "id": "TEXT",
+            "name": "TEXT",
+            "token_hash": "TEXT",
+            "token_prefix": "TEXT",
+            "scopes": "TEXT",
+            "revoked_at": "BIGINT",
+            "key_hash": "TEXT",
+            "label": "TEXT",
+        }
+
+        for column, sql_type in additions.items():
+            if column not in columns:
+                db.execute(f"ALTER TABLE integration_keys ADD COLUMN {column} {sql_type}")
+
+        rows = db.execute("SELECT rowid AS _rowid_, * FROM integration_keys").fetchall()
+        for row in rows:
+            token_hash = row["token_hash"] or row["key_hash"]
+            key_hash = row["key_hash"] or token_hash
+            db.execute("""
+                UPDATE integration_keys
+                SET id = ?, name = ?, token_hash = ?, token_prefix = ?,
+                    scopes = ?, key_hash = ?, label = ?
+                WHERE rowid = ?
+            """, (
+                row["id"] or str(uuid4()),
+                row["name"] or row["label"] or "ChatGPT",
+                token_hash,
+                row["token_prefix"] or (token_hash or "")[:16],
+                row["scopes"] or '["read","write"]',
+                key_hash,
+                row["label"] or row["name"] or "ChatGPT",
+                row["_rowid_"],
+            ))
+
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_keys_id ON integration_keys(id)")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_keys_token_hash ON integration_keys(token_hash)")
+
+    # Create the audit table only after integration_keys.id is available.
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS integration_audit (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            key_id TEXT REFERENCES integration_keys(id) ON DELETE SET NULL,
+            action TEXT NOT NULL,
+            resource_type TEXT NOT NULL,
+            resource_client_id TEXT,
+            occurred_at BIGINT NOT NULL
+        )
+    """)
+
+    db.execute("CREATE INDEX IF NOT EXISTS idx_integration_keys_user ON integration_keys(user_id)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_integration_audit_user ON integration_audit(user_id, occurred_at)")
+
+    if DATABASE_URL:
+        db.execute("ALTER TABLE integration_audit ALTER COLUMN occurred_at TYPE BIGINT")
+
+    db.commit()
+    db.close()
+
+
+initialize()
     if DATABASE_URL:
         # Existing Postgres installations may have used 32-bit INTEGER for
         # Unix-millisecond timestamps. Widen every timestamp/date column safely.
