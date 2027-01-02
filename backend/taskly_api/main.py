@@ -304,31 +304,6 @@ def initialize():
 
 
 initialize()
-    if DATABASE_URL:
-        # Existing Postgres installations may have used 32-bit INTEGER for
-        # Unix-millisecond timestamps. Widen every timestamp/date column safely.
-        db.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_at BIGINT")
-        db.execute("ALTER TABLE goals ADD COLUMN IF NOT EXISTS completed_at BIGINT")
-        db.execute("ALTER TABLE users ALTER COLUMN created_at TYPE BIGINT")
-        db.execute("ALTER TABLE user_sessions ALTER COLUMN expires_at TYPE BIGINT")
-        for table, columns in {
-            "tasks": ("due_date", "created_at", "updated_at", "deleted_at", "completed_at"),
-            "goals": ("target_date", "created_at", "updated_at", "deleted_at", "completed_at"),
-            "integration_keys": ("created_at", "last_used_at", "revoked_at"),
-            "integration_audit": ("occurred_at",),
-        }.items():
-            for column in columns:
-                db.execute(f"ALTER TABLE {table} ALTER COLUMN {column} TYPE BIGINT")
-    else:
-        for table in ("tasks", "goals"):
-            columns = db.execute(f"PRAGMA table_info({table})").fetchall()
-            if columns and "completed_at" not in {row["name"] for row in columns}:
-                db.execute(f"ALTER TABLE {table} ADD COLUMN completed_at BIGINT")
-    db.commit()
-    db.close()
-
-
-initialize()
 
 
 def error(message, status):
